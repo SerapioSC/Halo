@@ -7,9 +7,14 @@ use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
 use halo_client::{Client, ClientError, read_gateway_info};
 use halo_core::Paths;
+use halo_core::secrets::{self, KeySource};
+
+mod chat;
+mod console;
 
 const CLIENT_NAME: &str = "halo-cli";
 const LOG_FILE_PREFIX: &str = "halo-daemon";
+const KEY_PAGE: &str = "https://aistudio.google.com/apikey";
 
 /// Talk to the Halo daemon. With no command, starts Halo (if needed) and shows its status.
 #[derive(Parser)]
@@ -21,8 +26,24 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Start Halo if needed and show its status (what double-clicking halo.exe does).
+    /// Start Halo if needed and show its status (what double-clicking halo.exe does; that also
+    /// opens the chat).
     Open,
+    /// Chat with Halo in this terminal.
+    Chat,
+    /// Ask Halo one thing and print the answer.
+    Ask {
+        /// The message, e.g. `halo ask list the 10 biggest files in Downloads`.
+        #[arg(required = true, trailing_var_arg = true)]
+        text: Vec<String>,
+    },
+    /// Manage the Gemini API key (kept in Windows Credential Manager).
+    Key {
+        #[command(subcommand)]
+        action: KeyAction,
+    },
+    /// Show today's estimated spending, the limits and the model's price.
+    Cost,
     /// Start the daemon in the background.
     Start,
     /// Stop the daemon.
@@ -51,13 +72,23 @@ enum Command {
     },
 }
 
+#[derive(Subcommand)]
+enum KeyAction {
+    /// Store a key (you paste it; it is not shown).
+    Set,
+    /// Show whether a key is set and where it comes from.
+    Status,
+    /// Delete the stored key.
+    Remove,
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
     // Double-clicked in Explorer (or a shortcut): the console window is ours alone and would
     // vanish the moment we exit, so keep it open until the user has read it.
     let own_window = owns_console_window();
-    let code = match run(cli.command.unwrap_or(Command::Open)).await {
+    let code = match run(cli.command.unwrap_or(Command::Open), own_window).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e:#}");
@@ -94,10 +125,26 @@ fn owns_console_window() -> bool {
     false
 }
 
-async fn run(command: Command) -> anyhow::Result<()> {
+async fn run(command: Command, own_window: bool) -> anyhow::Result<()> {
     let paths = Paths::resolve()?;
     match command {
-        Command::Open => open(&paths).await,
+        Command::Open => open(&paths, own_window).await,
+        Command::Chat => {
+            let (client, _) = ensure_running(&paths).await?;
+            let (_, mut events) = client.subscribe().await?;
+            chat::chat(&client, &mut events).await
+        }
+        Command::Ask { text } => {
+            let (client, _) = ensure_running(&paths).await?;
+            let (_, mut events) = client.subscribe().await?;
+            chat::turn(&client, &mut events, &mut None, &text.join(" ")).await
+        }
+        Command::Key { action } => key(action),
+        Command::Cost => {
+            let client = Client::connect_discovered(&paths, CLIENT_NAME).await?;
+            chat::print_cost(&client.cost_summary().await?);
+            Ok(())
+        }
         Command::Start => start(&paths).await,
         Command::Stop => stop(&paths).await,
         Command::Ping { count } => ping(&paths, count).await,
@@ -142,7 +189,7 @@ async fn start(paths: &Paths) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn open(paths: &Paths) -> anyhow::Result<()> {
+async fn open(paths: &Paths, own_window: bool) -> anyhow::Result<()> {
     println!("Halo {}", halo_core::VERSION);
     println!();
     let (client, started) = ensure_running(paths).await?;
@@ -151,6 +198,7 @@ async fn open(paths: &Paths) -> anyhow::Result<()> {
     let sent = Instant::now();
     client.ping().await?;
     let rtt = ms(sent.elapsed());
+    let model = config["gemini"]["model"].as_str().unwrap_or("?").to_string();
 
     if started {
         println!("  [ok] Halo started.");
@@ -158,12 +206,85 @@ async fn open(paths: &Paths) -> anyhow::Result<()> {
         println!("  [ok] Halo is running (up {}).", uptime(info.uptime_ms));
     }
     println!("  [ok] Gateway answers in {rtt:.2} ms.");
-    println!("  [..] AI: Gemini ({}) arrives in Phase 1.", config["gemini"]["model"].as_str().unwrap_or("?"));
+    let mut key = client.key_status().await?;
+    if key.configured {
+        println!("  [ok] AI: Gemini {model} (key {}).", key.masked.as_deref().unwrap_or("set"));
+    } else {
+        println!("  [!!] AI: no Gemini API key yet.");
+    }
     println!();
     println!("Halo lives in the system tray (the cyan ring near the clock).");
     println!("Right-click it for logs, settings, \"Start with Windows\" and Quit.");
+
+    if !own_window {
+        println!();
+        println!("From a terminal: halo chat | halo ask <message> | halo key set | halo cost | halo stop");
+        return Ok(());
+    }
+
+    // Opened by double-click: set up the key if needed, then go straight to the chat.
+    if !key.configured {
+        println!();
+        println!("Halo needs a Gemini API key. Get one (free) at {KEY_PAGE}");
+        let pasted = console::read_secret("Paste it here and press Enter (or just Enter to skip): ")?;
+        if pasted.is_empty() {
+            return Ok(());
+        }
+        save_key(&pasted)?;
+        key = client.key_status().await?;
+        if !key.configured {
+            return Ok(());
+        }
+    }
     println!();
-    println!("From a terminal: halo info | halo events | halo logs -f | halo stop");
+    let (_, mut events) = client.subscribe().await?;
+    chat::chat(&client, &mut events).await
+}
+
+fn key(action: KeyAction) -> anyhow::Result<()> {
+    match action {
+        KeyAction::Set => {
+            println!("Get a Gemini API key at {KEY_PAGE}");
+            let pasted = console::read_secret("Paste it and press Enter (it won't be shown): ")?;
+            if pasted.is_empty() {
+                println!("Nothing changed.");
+                return Ok(());
+            }
+            save_key(&pasted)
+        }
+        KeyAction::Status => {
+            match secrets::gemini_key().context("could not read Credential Manager")? {
+                Some((key, KeySource::CredentialManager)) => {
+                    println!("Gemini API key: {} (Windows Credential Manager)", secrets::mask(&key));
+                }
+                Some((key, KeySource::Environment)) => {
+                    println!("Gemini API key: {} (from {})", secrets::mask(&key), secrets::GEMINI_KEY_ENV);
+                }
+                None => println!("No Gemini API key. Set one with `halo key set`."),
+            }
+            Ok(())
+        }
+        KeyAction::Remove => {
+            if secrets::delete_gemini_key().context("could not update Credential Manager")? {
+                println!("Removed the Gemini API key from Windows Credential Manager.");
+            } else {
+                println!("There was no stored Gemini API key.");
+            }
+            Ok(())
+        }
+    }
+}
+
+fn save_key(key: &str) -> anyhow::Result<()> {
+    let key = key.trim();
+    if key.len() < 20 || key.chars().any(char::is_whitespace) {
+        bail!("that does not look like a Gemini API key (they are one long word, e.g. AIza…)");
+    }
+    secrets::set_gemini_key(key).context("could not save the key in Windows Credential Manager")?;
+    println!("Saved in Windows Credential Manager ({}). Halo uses it from the next message on.", secrets::mask(key));
+    if std::env::var_os(secrets::GEMINI_KEY_ENV).is_some() {
+        println!("Note: {} is set in this environment and takes precedence.", secrets::GEMINI_KEY_ENV);
+    }
     Ok(())
 }
 
@@ -229,17 +350,49 @@ async fn stop(paths: &Paths) -> anyhow::Result<()> {
         }
         Err(e) => return Err(e.into()),
     };
+    let pid = client.info().await?.pid;
     client.shutdown().await?;
 
+    // The process exiting is what counts. The gateway file normally goes away with it, but a
+    // daemon that crashed or was killed leaves it behind.
     let asked = Instant::now();
     while asked.elapsed() < Duration::from_secs(5) {
-        if !paths.gateway_file().exists() {
+        if !process_alive(pid) {
+            if read_gateway_info(paths).is_ok_and(|info| info.pid == pid) {
+                let _ = std::fs::remove_file(paths.gateway_file());
+            }
             println!("Halo stopped.");
             return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    bail!("the daemon was asked to stop but is still running after 5 s")
+    bail!("the daemon (pid {pid}) was asked to stop but is still running after 5 s")
+}
+
+/// Whether a process with this id is still running.
+#[cfg(windows)]
+fn process_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GetLastError};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    const STILL_ACTIVE: u32 = 259;
+
+    // SAFETY: plain Win32 calls; the handle is checked for null and closed before returning.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            // Gone (invalid parameter), unless it exists but we may not look at it.
+            return GetLastError() == ERROR_ACCESS_DENIED;
+        }
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(handle, &mut code);
+        CloseHandle(handle);
+        ok != 0 && code == STILL_ACTIVE
+    }
+}
+
+#[cfg(not(windows))]
+fn process_alive(pid: u32) -> bool {
+    Path::new(&format!("/proc/{pid}")).exists()
 }
 
 async fn ping(paths: &Paths, count: u32) -> anyhow::Result<()> {

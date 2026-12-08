@@ -16,10 +16,15 @@ use axum::response::{IntoResponse, Response as HttpResponse};
 use axum::routing::get;
 use futures_util::stream::SplitStream;
 use futures_util::{SinkExt, StreamExt};
+use halo_agent::{Agent, Settings};
 use halo_core::{ConfigStore, Paths};
-use halo_protocol::methods::{self, AuthParams, AuthResult, DaemonInfo, OkResult, PingResult, SubscribeResult};
+use halo_protocol::methods::{
+    self, ApprovalParams, AuthParams, AuthResult, CancelParams, DaemonInfo, KeyStatus, OkResult, PingResult,
+    SendParams, SendResult, SubscribeResult,
+};
 use halo_protocol::rpc::codes;
 use halo_protocol::{Event, Notification, PROTOCOL_VERSION, Request, Response, RpcError, WS_PATH};
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, mpsc};
@@ -49,10 +54,18 @@ struct Inner {
     started: Instant,
     next_client_id: AtomicU64,
     clients: AtomicUsize,
+    agent: Arc<Agent>,
 }
 
 impl GatewayState {
-    pub fn new(token: String, paths: Paths, config: ConfigStore, events: EventBus, shutdown: Shutdown) -> Self {
+    pub fn new(
+        token: String,
+        paths: Paths,
+        config: ConfigStore,
+        events: EventBus,
+        shutdown: Shutdown,
+        agent: Arc<Agent>,
+    ) -> Self {
         Self(Arc::new(Inner {
             token,
             paths,
@@ -62,7 +75,13 @@ impl GatewayState {
             started: Instant::now(),
             next_client_id: AtomicU64::new(1),
             clients: AtomicUsize::new(0),
+            agent,
         }))
+    }
+
+    /// Run settings from the current config.
+    fn settings(&self) -> Settings {
+        Settings::from_config(self.0.config.lock().expect("config lock").get())
     }
 
     fn uptime_ms(&self) -> u64 {
@@ -258,6 +277,32 @@ fn handle(
             state.0.shutdown.trigger();
             to_value(OkResult { ok: true })
         }
+        methods::SESSION_SEND => params::<SendParams>(request.params).and_then(|p| {
+            match state.0.agent.send(p.session_id, &p.text, state.settings()) {
+                Ok((session_id, run_id)) => to_value(SendResult { session_id, run_id }),
+                Err(e) => Err(RpcError::new(codes::REFUSED, e.to_string())),
+            }
+        }),
+        methods::APPROVAL_RESPOND => params::<ApprovalParams>(request.params).and_then(|p| {
+            if state.0.agent.respond_approval(&p.approval_id, p.approve) {
+                to_value(OkResult { ok: true })
+            } else {
+                Err(RpcError::new(codes::REFUSED, "that approval is not waiting (already answered or expired)"))
+            }
+        }),
+        methods::RUN_CANCEL => params::<CancelParams>(request.params)
+            .and_then(|p| to_value(OkResult { ok: state.0.agent.cancel(&p.run_id) })),
+        methods::COST_SUMMARY => to_value(state.0.agent.cost_summary(&state.settings())),
+        methods::KEY_STATUS => match halo_core::secrets::gemini_key() {
+            Ok(found) => to_value(KeyStatus {
+                configured: found.is_some(),
+                source: found.as_ref().and_then(|(_, source)| {
+                    serde_json::to_value(source).ok().and_then(|v| v.as_str().map(String::from))
+                }),
+                masked: found.as_ref().map(|(key, _)| halo_core::secrets::mask(key)),
+            }),
+            Err(e) => Err(RpcError::new(codes::INTERNAL_ERROR, format!("could not read the key: {e}"))),
+        },
         methods::AUTH => Err(RpcError::new(codes::INVALID_REQUEST, "already authenticated")),
         other => Err(RpcError::new(codes::METHOD_NOT_FOUND, format!("unknown method {other:?}"))),
     };
@@ -281,6 +326,10 @@ async fn forward_events(mut rx: broadcast::Receiver<halo_protocol::EventEnvelope
             Err(broadcast::error::RecvError::Closed) => break,
         }
     }
+}
+
+fn params<T: DeserializeOwned>(value: Value) -> Result<T, RpcError> {
+    serde_json::from_value(value).map_err(|e| RpcError::new(codes::INVALID_PARAMS, e.to_string()))
 }
 
 fn to_value(value: impl serde::Serialize) -> Result<Value, RpcError> {

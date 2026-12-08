@@ -6,6 +6,7 @@ use futures_util::{SinkExt, StreamExt};
 use halo_client::{Client, ClientError, read_gateway_info};
 use halo_core::{ConfigStore, Paths};
 use halo_daemon::{Daemon, Shutdown};
+use halo_protocol::methods::OkResult;
 use halo_protocol::rpc::codes;
 use halo_protocol::{Event, ServerMessage};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -120,6 +121,71 @@ async fn shutdown_over_rpc_stops_the_daemon_and_cleans_up() {
     assert!(closed.is_ok(), "the client connection should be closed after stopped()");
     assert!(!t.paths.gateway_file().exists(), "gateway.json should be removed");
     assert!(matches!(Client::connect_discovered(&t.paths, "late").await, Err(ClientError::NotRunning)));
+}
+
+#[tokio::test]
+async fn agent_answers_through_the_gateway() {
+    use halo_protocol::RunOutcome;
+    use halo_protocol::methods::{self, CostSummary, SendParams, SendResult};
+
+    // A fake Gemini that always says "Olá!".
+    let fake = axum::Router::new().route(
+        "/v1beta/models/{call}",
+        axum::routing::post(|| async {
+            let chunk = serde_json::json!({
+                "candidates": [{"content": {"role": "model", "parts": [{"text": "Olá!"}]}, "finishReason": "STOP"}],
+                "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 2}
+            });
+            ([("content-type", "text/event-stream")], format!("data: {chunk}\r\n\r\n"))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::under(dir.path());
+    paths.ensure().unwrap();
+    let (config, _) = ConfigStore::open(paths.config_file()).unwrap();
+    let shutdown = Shutdown::new();
+    let options = halo_daemon::DaemonOptions {
+        gemini_base_url: format!("http://{address}"),
+        gemini_key: std::sync::Arc::new(|| Ok(Some("test-key".into()))),
+    };
+    let daemon = halo_daemon::start_with(paths.clone(), config, shutdown.clone(), options).await.unwrap();
+
+    let client = Client::connect_discovered(&paths, "test").await.unwrap();
+    let (_, mut events) = client.subscribe().await.unwrap();
+    let sent: SendResult =
+        client.call(methods::SESSION_SEND, SendParams { session_id: None, text: "oi".into() }).await.unwrap();
+
+    let mut text = String::new();
+    loop {
+        match next_event(&mut events).await {
+            Event::TextDelta { text: delta, .. } => text.push_str(&delta),
+            Event::RunFinished { run_id, outcome, cost_usd, .. } if run_id == sent.run_id => {
+                assert_eq!(outcome, RunOutcome::Done);
+                assert!(cost_usd.unwrap() > 0.0);
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(text, "Olá!");
+
+    let summary: CostSummary = client.call(methods::COST_SUMMARY, ()).await.unwrap();
+    assert_eq!(summary.today_runs, 1);
+    assert_eq!(summary.model, "gemini-3.8-flash");
+
+    let bad = client.call::<_, SendResult>(methods::SESSION_SEND, serde_json::json!({"txt": "x"})).await;
+    assert!(matches!(bad, Err(ClientError::Rpc(e)) if e.code == codes::INVALID_PARAMS));
+    let stale = client
+        .call::<_, OkResult>(methods::APPROVAL_RESPOND, serde_json::json!({"approval_id": "a-x", "approve": true}))
+        .await;
+    assert!(matches!(stale, Err(ClientError::Rpc(e)) if e.code == codes::REFUSED));
+
+    shutdown.trigger();
+    tokio::time::timeout(Duration::from_secs(5), daemon.stopped()).await.expect("daemon stopped");
 }
 
 async fn next_event(events: &mut tokio::sync::mpsc::UnboundedReceiver<halo_protocol::EventEnvelope>) -> Event {

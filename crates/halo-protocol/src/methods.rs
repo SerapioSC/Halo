@@ -17,6 +17,17 @@ pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
 /// no params → `OkResult`; the daemon then exits cleanly.
 pub const DAEMON_SHUTDOWN: &str = "daemon.shutdown";
 
+/// `SendParams` → `SendResult`. Starts a run; its progress arrives as events.
+pub const SESSION_SEND: &str = "session.send";
+/// `ApprovalParams` → `OkResult`. Answers an `approval_requested` event.
+pub const APPROVAL_RESPOND: &str = "approval.respond";
+/// `CancelParams` → `OkResult`. Stops a run.
+pub const RUN_CANCEL: &str = "run.cancel";
+/// no params → `CostSummary`.
+pub const COST_SUMMARY: &str = "cost.summary";
+/// no params → `KeyStatus`: whether the daemon has a Gemini API key.
+pub const KEY_STATUS: &str = "key.status";
+
 /// Notification pushed to subscribed clients; params = `EventEnvelope`.
 pub const EVENT_NOTIFICATION: &str = "event";
 
@@ -64,4 +75,58 @@ pub struct SubscribeResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OkResult {
     pub ok: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SendParams {
+    /// Continue this conversation; `None` starts a new one.
+    #[serde(default)]
+    pub session_id: Option<String>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SendResult {
+    pub session_id: String,
+    pub run_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalParams {
+    pub approval_id: String,
+    pub approve: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CancelParams {
+    pub run_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CostSummary {
+    /// UTC day, `YYYY-MM-DD`.
+    pub day: String,
+    pub today_usd: f64,
+    pub today_runs: u64,
+    pub max_per_run_usd: f64,
+    pub max_per_day_usd: f64,
+    pub model: String,
+    /// US$ per 1M tokens today; `None` when Halo has no price for the model.
+    pub price: Option<PriceInfo>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PriceInfo {
+    pub input: f64,
+    pub output: f64,
+    pub cached_input: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyStatus {
+    pub configured: bool,
+    /// `"environment"` or `"credential_manager"`.
+    pub source: Option<String>,
+    /// e.g. `AIza…9xQk`.
+    pub masked: Option<String>,
 }

@@ -14,13 +14,16 @@ use crate::{Error, Result};
 
 pub const LOG_LEVELS: [&str; 5] = ["trace", "debug", "info", "warn", "error"];
 pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.8-flash";
+/// Gemini `thinkingLevel` values. Which ones a model accepts varies (3.8 Flash: low, medium, high).
+pub const THINKING_LEVELS: [&str; 5] = ["minimal", "low", "medium", "high", "xhigh"];
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub general: General,
     pub gateway: Gateway,
     pub gemini: Gemini,
+    pub agent: Agent,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,11 +54,32 @@ pub struct Gateway {
 pub struct Gemini {
     /// The one model every request uses. Changed by hand; Halo never switches models on its own.
     pub model: String,
+    /// How hard the model thinks: one of [`THINKING_LEVELS`]. Higher costs more (thinking tokens
+    /// are billed as output).
+    pub thinking_level: String,
 }
 
 impl Default for Gemini {
     fn default() -> Self {
-        Self { model: DEFAULT_GEMINI_MODEL.into() }
+        Self { model: DEFAULT_GEMINI_MODEL.into(), thinking_level: "low".into() }
+    }
+}
+
+/// Limits for the agent loop.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Agent {
+    /// Model calls one request may make before Halo stops it.
+    pub max_steps: u32,
+    /// A request stops once its estimated cost passes this (US$).
+    pub max_cost_per_run_usd: f64,
+    /// No new request starts once today's estimated cost passes this (US$).
+    pub max_cost_per_day_usd: f64,
+}
+
+impl Default for Agent {
+    fn default() -> Self {
+        Self { max_steps: 25, max_cost_per_run_usd: 0.50, max_cost_per_day_usd: 3.00 }
     }
 }
 
@@ -81,6 +105,35 @@ impl Config {
             self.gemini.model = DEFAULT_GEMINI_MODEL.into();
         } else if model.len() != self.gemini.model.len() {
             self.gemini.model = model.to_string();
+        }
+
+        let thinking = self.gemini.thinking_level.trim().to_ascii_lowercase();
+        if THINKING_LEVELS.contains(&thinking.as_str()) {
+            self.gemini.thinking_level = thinking;
+        } else {
+            fixes.push(format!(
+                "gemini.thinking_level {:?} is not one of {THINKING_LEVELS:?}; using \"low\"",
+                self.gemini.thinking_level
+            ));
+            self.gemini.thinking_level = Gemini::default().thinking_level;
+        }
+
+        let defaults = Agent::default();
+        if self.agent.max_steps == 0 || self.agent.max_steps > 200 {
+            fixes.push(format!(
+                "agent.max_steps {} is not in 1..=200; using {}",
+                self.agent.max_steps, defaults.max_steps
+            ));
+            self.agent.max_steps = defaults.max_steps;
+        }
+        for (name, value, default) in [
+            ("max_cost_per_run_usd", &mut self.agent.max_cost_per_run_usd, defaults.max_cost_per_run_usd),
+            ("max_cost_per_day_usd", &mut self.agent.max_cost_per_day_usd, defaults.max_cost_per_day_usd),
+        ] {
+            if !value.is_finite() || *value <= 0.0 {
+                fixes.push(format!("agent.{name} {value} must be a positive number; using {default}"));
+                *value = default;
+            }
         }
 
         fixes
@@ -237,6 +290,20 @@ mod tests {
         assert_eq!(report.fixes.len(), 2, "{:?}", report.fixes);
         assert_eq!(store.get().general.log_level, "info");
         assert_eq!(store.get().gemini.model, DEFAULT_GEMINI_MODEL);
+    }
+
+    #[test]
+    fn agent_limits_are_checked() {
+        let (_dir, path) = temp_config();
+        std::fs::write(
+            &path,
+            "[gemini]\nthinking_level = \"HIGH\"\n[agent]\nmax_steps = 0\nmax_cost_per_run_usd = -1.0\n",
+        )
+        .unwrap();
+        let (store, report) = ConfigStore::open(&path).unwrap();
+        assert_eq!(report.fixes.len(), 2, "{:?}", report.fixes);
+        assert_eq!(store.get().gemini.thinking_level, "high");
+        assert_eq!(store.get().agent, Agent::default());
     }
 
     #[test]

@@ -7,8 +7,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use halo_protocol::{Event, EventEnvelope};
 use tokio::sync::broadcast;
 
-/// Events kept for slow subscribers before they start missing some.
-const CAPACITY: usize = 256;
+/// Events kept for slow subscribers before they start missing some (answers stream as many small
+/// text events).
+const CAPACITY: usize = 4096;
 
 #[derive(Clone)]
 pub struct EventBus {

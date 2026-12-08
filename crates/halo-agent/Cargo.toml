@@ -1,0 +1,28 @@
+[package]
+name = "halo-agent"
+description = "The agent loop: Gemini + tools + approvals + budgets, with an append-only session log."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+dirs.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+halo-core.workspace = true
+halo-gemini.workspace = true
+halo-protocol.workspace = true
+halo-tools.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

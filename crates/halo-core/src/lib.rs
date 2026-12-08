@@ -7,6 +7,8 @@ pub mod config;
 pub mod error;
 pub mod fs;
 pub mod paths;
+pub mod secrets;
+pub mod time;
 
 pub use config::{Config, ConfigStore, LoadReport};
 pub use error::{Error, Result};

@@ -14,6 +14,8 @@ pub mod codes {
     pub const INTERNAL_ERROR: i32 = -32603;
     /// Call made before a successful `auth`, or `auth` with a wrong token.
     pub const UNAUTHORIZED: i32 = -32001;
+    /// The daemon understood the call but won't do it now (busy conversation, budget used up…).
+    pub const REFUSED: i32 = -32002;
 }
 
 /// A call from a client. Clients always send an `id`; the daemon answers with the same id.

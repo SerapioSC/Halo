@@ -10,13 +10,13 @@ pub mod events;
 pub mod methods;
 pub mod rpc;
 
-pub use events::{Event, EventEnvelope};
+pub use events::{Event, EventEnvelope, RunOutcome, TokenUsage};
 pub use rpc::{Notification, Request, Response, RpcError, ServerMessage};
 
 use serde::{Deserialize, Serialize};
 
-/// Bumped on breaking changes to methods or events.
-pub const PROTOCOL_VERSION: u32 = 1;
+/// Bumped on breaking changes to methods or events. 2: agent runs (Phase 1).
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Path of the WebSocket endpoint on the gateway.
 pub const WS_PATH: &str = "/ws";

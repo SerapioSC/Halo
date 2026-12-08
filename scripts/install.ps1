@@ -23,9 +23,21 @@ try {
 
 Write-Host '==> Stopping Halo if it is running...'
 & (Join-Path $built 'halo.exe') stop | Out-Host
-$deadline = (Get-Date).AddSeconds(5)
-while ((Get-Process halo-daemon -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
+# Only the installed daemon: a dev daemon running from target\ is left alone.
+$installedDaemon = Join-Path $dest 'halo-daemon.exe'
+function Get-InstalledDaemon {
+    Get-Process halo-daemon -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $installedDaemon }
+}
+$deadline = (Get-Date).AddSeconds(10)
+while ((Get-InstalledDaemon) -and (Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 200
+}
+$stuck = Get-InstalledDaemon
+if ($stuck) {
+    # Its files can't be replaced while it runs.
+    Write-Host '    The old daemon did not exit by itself; closing it.'
+    $stuck | Stop-Process -Force
+    Start-Sleep -Milliseconds 500
 }
 
 Write-Host "==> Installing to $dest"

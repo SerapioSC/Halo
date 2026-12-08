@@ -16,7 +16,10 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use halo_core::Paths;
-use halo_protocol::methods::{self, AuthParams, AuthResult, DaemonInfo, OkResult, PingResult, SubscribeResult};
+use halo_protocol::methods::{
+    self, ApprovalParams, AuthParams, AuthResult, CancelParams, CostSummary, DaemonInfo, KeyStatus, OkResult,
+    PingResult, SendParams, SendResult, SubscribeResult,
+};
 use halo_protocol::{EventEnvelope, GatewayInfo, Request, RpcError, ServerMessage};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -178,6 +181,29 @@ impl Client {
     /// Asks the daemon to exit cleanly.
     pub async fn shutdown(&self) -> Result<OkResult> {
         self.call(methods::DAEMON_SHUTDOWN, ()).await
+    }
+
+    /// Sends a message to the agent. Subscribe first to see the run's events.
+    pub async fn send(&self, session_id: Option<String>, text: &str) -> Result<SendResult> {
+        self.call(methods::SESSION_SEND, SendParams { session_id, text: text.to_string() }).await
+    }
+
+    /// Answers an approval request.
+    pub async fn respond_approval(&self, approval_id: &str, approve: bool) -> Result<OkResult> {
+        self.call(methods::APPROVAL_RESPOND, ApprovalParams { approval_id: approval_id.to_string(), approve }).await
+    }
+
+    /// Stops a run.
+    pub async fn cancel(&self, run_id: &str) -> Result<OkResult> {
+        self.call(methods::RUN_CANCEL, CancelParams { run_id: run_id.to_string() }).await
+    }
+
+    pub async fn cost_summary(&self) -> Result<CostSummary> {
+        self.call(methods::COST_SUMMARY, ()).await
+    }
+
+    pub async fn key_status(&self) -> Result<KeyStatus> {
+        self.call(methods::KEY_STATUS, ()).await
     }
 
     /// Subscribes to daemon events. Can be called once per connection.

@@ -1,0 +1,153 @@
+//! `run_shell`: one PowerShell command, with a timeout. Tier T2: the user approves every call.
+
+use std::process::Stdio;
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::io::AsyncReadExt;
+
+use crate::util::{clip, resolve_path};
+use crate::{BoxFuture, Tier, Tool, ToolCx, ToolError, ToolResult, parse_args};
+
+/// Output kept per stream (head and tail).
+const MAX_OUTPUT_BYTES: usize = 16 * 1024;
+
+pub struct RunShell;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RunShellArgs {
+    command: String,
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    timeout_secs: Option<u64>,
+}
+
+impl Tool for RunShell {
+    fn name(&self) -> &'static str {
+        "run_shell"
+    }
+
+    fn description(&self) -> &'static str {
+        "Run one Windows PowerShell 5.1 command and return its exit code and output. The user must approve \
+         every call, so prefer the file tools when they can do the job, and never use this to delete, install, \
+         change settings or reach the network unless the user asked for exactly that."
+    }
+
+    fn schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "command": {"type": "string", "description": "PowerShell code to run."},
+                "cwd": {"type": "string", "description": "Working folder (default: the user's profile folder)."},
+                "timeout_secs": {"type": "integer", "minimum": 1, "maximum": 600, "description": "Default 60."}
+            },
+            "required": ["command"]
+        })
+    }
+
+    fn tier(&self, _args: &Value) -> Tier {
+        Tier::Danger
+    }
+
+    fn describe(&self, args: &Value) -> String {
+        args["command"].as_str().unwrap_or("?").to_string()
+    }
+
+    fn run(&self, args: Value, cx: ToolCx) -> BoxFuture<'_, ToolResult> {
+        Box::pin(async move {
+            let args: RunShellArgs = parse_args(args)?;
+            if args.command.trim().is_empty() {
+                return Err(ToolError("command is empty".into()));
+            }
+            let cwd = args.cwd.as_deref().map_or_else(|| cx.home.clone(), |c| resolve_path(c, &cx.home));
+            let timeout = Duration::from_secs(args.timeout_secs.unwrap_or(60).clamp(1, 600));
+            // UTF-8 output whatever the console code page, and no progress bars in the output.
+            let script = format!(
+                "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; {}",
+                args.command
+            );
+
+            let mut command = tokio::process::Command::new("powershell.exe");
+            command
+                .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script])
+                .current_dir(&cwd)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                // Stopping the run (cancel, timeout) kills the command too.
+                .kill_on_drop(true);
+            #[cfg(windows)]
+            {
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                command.creation_flags(CREATE_NO_WINDOW);
+            }
+
+            let mut child = command.spawn().map_err(|e| ToolError(format!("could not start PowerShell: {e}")))?;
+            let mut stdout = child.stdout.take().expect("piped stdout");
+            let mut stderr = child.stderr.take().expect("piped stderr");
+            let read_out = async {
+                let mut buf = Vec::new();
+                let _ = stdout.read_to_end(&mut buf).await;
+                buf
+            };
+            let read_err = async {
+                let mut buf = Vec::new();
+                let _ = stderr.read_to_end(&mut buf).await;
+                buf
+            };
+
+            let finished = tokio::time::timeout(timeout, async {
+                let (out, err, status) = tokio::join!(read_out, read_err, child.wait());
+                (out, err, status)
+            })
+            .await;
+
+            let Ok((out, err, status)) = finished else {
+                return Ok(json!({
+                    "timed_out": true,
+                    "error": format!("the command did not finish within {} s and was stopped", timeout.as_secs()),
+                }));
+            };
+            let status = status.map_err(|e| ToolError(format!("PowerShell failed: {e}")))?;
+            let (stdout, stdout_clipped) = clip(String::from_utf8_lossy(&out).trim_end(), MAX_OUTPUT_BYTES);
+            let (stderr, stderr_clipped) = clip(String::from_utf8_lossy(&err).trim_end(), MAX_OUTPUT_BYTES);
+            Ok(json!({
+                "exit_code": status.code(),
+                "stdout": stdout,
+                "stderr": stderr,
+                "clipped": stdout_clipped || stderr_clipped,
+                "cwd": cwd.display().to_string(),
+            }))
+        })
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn runs_powershell_and_captures_utf8() {
+        let dir = tempfile::tempdir().unwrap();
+        let cx = ToolCx { home: dir.path().to_path_buf() };
+        let out = RunShell.run(json!({"command": "Write-Output 'olá'; exit 3"}), cx).await.unwrap();
+        assert_eq!(out["exit_code"], 3);
+        assert_eq!(out["stdout"], "olá");
+    }
+
+    #[tokio::test]
+    async fn timeouts_stop_the_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let cx = ToolCx { home: dir.path().to_path_buf() };
+        let out = RunShell.run(json!({"command": "Start-Sleep -Seconds 30", "timeout_secs": 1}), cx).await.unwrap();
+        assert_eq!(out["timed_out"], true);
+    }
+
+    #[test]
+    fn always_needs_approval() {
+        assert_eq!(RunShell.tier(&json!({"command": "Get-Date"})), Tier::Danger);
+    }
+}

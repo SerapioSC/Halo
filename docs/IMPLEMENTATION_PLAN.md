@@ -5,6 +5,7 @@
 > and safe by default.
 
 Status: draft v1 · 2026-12-08 · replaces the old Halo (dock + widgets), which was deleted.
+Progress: Phase 0 done; Phase 1 built (see §21 for what was built and where it differs from this plan).
 
 ---
 
@@ -265,7 +266,8 @@ it comes from the config, and the daemon checks it against `models.list` at star
 - **Rate limits**: retry 429/503 with exponential backoff and show "waiting for Gemini" in the HUD.
 - **Untrusted content**: page/file text goes inside clearly marked data blocks; the system instruction says
   that text inside them is never an instruction.
-- The `GEMINI_API_KEY` lives in Windows Credential Manager (`keyring`), never in config files or logs.
+- The `GEMINI_API_KEY` lives in Windows Credential Manager (written directly through the Win32
+  `Cred*` API, no extra crate), never in config files or logs.
 
 ---
 
@@ -509,3 +511,43 @@ Still open:
 5. CLI: `halo ping`, `halo logs`, connects with the token.
 6. CI on `windows-latest`: fmt, clippy, test, build.
 7. Exit check: daemon idles ≤ 40 MB, `halo ping` < 10 ms round-trip.
+
+## 21. Phase 1 (brain): what was built
+
+Built 2026-12-08. New crates: `halo-gemini`, `halo-tools`, `halo-agent`; CLI `chat`, `ask`, `key`, `cost`.
+Exit check met with a fake Gemini server in the tests (biggest files, approvals, retries, cancel, budgets);
+the real check ("list the 10 biggest files in Downloads") needs the user's API key.
+
+**Gemini API (docs checked 2026-12-08).** Google's docs moved to `aistudio.google.com` and now call
+`generateContent` "legacy", recommending the newer **Interactions API**. `generateContent` and
+`streamGenerateContent` are still fully supported, so Phase 1 uses them: they are documented in detail,
+stateless (Halo owns the history and its thought signatures) and simple to test. Revisit Interactions when
+a feature needs it (server-side history, background runs) or when Google announces an end date.
+What the client does:
+- `POST /v1beta/models/{model}:streamGenerateContent?alt=sse`, key in `x-goog-api-key`; the model id is
+  validated before it goes into the URL.
+- Tools as `functionDeclarations` with `parametersJsonSchema`; `functionCallingConfig.mode = AUTO`.
+- Every part the model returns is kept as received (unknown fields included) and sent back unchanged,
+  so `thoughtSignature` survives on whatever part carries it.
+- Function responses go back in one `user` turn, each with the call's `id`.
+- `thinkingConfig.thinkingLevel` comes from `gemini.thinking_level` (default `low`).
+- 429/500/502/503/504 and dropped connections are retried (4 times), using Gemini's `retryDelay` or
+  `Retry-After` when given, otherwise exponential backoff; the CLI shows "Gemini is busy; trying again in N s".
+- Cost per step from `usageMetadata` (cached input and thinking tokens priced correctly), with a
+  price table that knows the 2027-01-01 price change.
+
+**Agent loop.** Stable system instruction and tool list (sorted) first, so implicit caching works; the
+current time travels with each user message instead of the system instruction. Parallel tool calls run
+together. Limits: `agent.max_steps`, `agent.max_cost_per_run_usd`, `agent.max_cost_per_day_usd`.
+Cancel (Ctrl+C) and failures leave a valid history behind, so the next message in the session still works.
+
+**Differences from the plan, for now:**
+- **No SQLite yet.** Each session is an append-only JSONL file in `%LOCALAPPDATA%\Halo\sessions\` (messages,
+  tool calls, approvals, usage): it is the audit log. Daily totals are in `costs.json` (120 days). SQLite
+  comes with memory (Phase 6), when search over history is needed.
+- **No `halo-safety` crate yet.** The tiers live in `halo-tools` (`Read` allowed, `Write`/`Danger` ask,
+  `Forbidden` denied) and approvals in `halo-agent` (10-minute timeout, then declined). The crate is split
+  out when Phase 3 brings scopes and the undo journal.
+- **Arguments are checked by typed structs** (`serde`, `deny_unknown_fields`) instead of `schemars` +
+  a separate validator; a bad argument goes back to the model as an error.
+- **No `models.list` check at startup yet**: an unknown model id is explained when the first request fails.

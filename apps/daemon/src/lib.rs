@@ -14,16 +14,35 @@ pub mod tray;
 
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
+use halo_agent::{Agent, AgentOptions, KeyProvider};
 use halo_core::{ConfigStore, Paths};
 use halo_protocol::{Event, GatewayInfo, PROTOCOL_VERSION};
+use halo_tools::{Registry, ToolCx};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 pub use events::EventBus;
 pub use shutdown::Shutdown;
+
+/// How the daemon reaches Gemini. The default is the real API with the key from Credential
+/// Manager (or `GEMINI_API_KEY`); tests swap in a fake server and a fixed key.
+pub struct DaemonOptions {
+    pub gemini_base_url: String,
+    pub gemini_key: KeyProvider,
+}
+
+impl Default for DaemonOptions {
+    fn default() -> Self {
+        Self {
+            gemini_base_url: halo_gemini::DEFAULT_BASE_URL.into(),
+            gemini_key: Arc::new(|| halo_core::secrets::gemini_key().map(|found| found.map(|(key, _)| key))),
+        }
+    }
+}
 
 /// A running gateway. Stop it by triggering its [`Shutdown`], then await [`Daemon::stopped`].
 pub struct Daemon {
@@ -37,6 +56,16 @@ pub struct Daemon {
 
 /// Opens the gateway on `127.0.0.1`, publishes `run\gateway.json` and starts serving clients.
 pub async fn start(paths: Paths, config: ConfigStore, shutdown: Shutdown) -> anyhow::Result<Daemon> {
+    start_with(paths, config, shutdown, DaemonOptions::default()).await
+}
+
+/// [`start`] with a chosen Gemini endpoint and key source.
+pub async fn start_with(
+    paths: Paths,
+    config: ConfigStore,
+    shutdown: Shutdown,
+    options: DaemonOptions,
+) -> anyhow::Result<Daemon> {
     let wanted_port = config.get().gateway.port;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, wanted_port))
         .await
@@ -44,8 +73,30 @@ pub async fn start(paths: Paths, config: ConfigStore, shutdown: Shutdown) -> any
     let port = listener.local_addr()?.port();
 
     let events = EventBus::new();
+    let agent = Agent::new(AgentOptions {
+        gemini_base_url: options.gemini_base_url,
+        data_dir: paths.data_dir().to_path_buf(),
+        tools: Registry::builtin(),
+        tool_cx: ToolCx::for_current_user(),
+        key: options.gemini_key,
+        events: {
+            let events = events.clone();
+            Arc::new(move |event| {
+                events.emit(event);
+            })
+        },
+    })
+    .context("could not set up the Gemini client")?;
+
     let token = gateway::new_token()?;
-    let state = gateway::GatewayState::new(token.clone(), paths.clone(), config, events.clone(), shutdown.clone());
+    let state = gateway::GatewayState::new(
+        token.clone(),
+        paths.clone(),
+        config,
+        events.clone(),
+        shutdown.clone(),
+        agent.clone(),
+    );
     let server = tokio::spawn(gateway::serve(listener, state.clone()));
 
     let info = GatewayInfo {
@@ -64,6 +115,7 @@ pub async fn start(paths: Paths, config: ConfigStore, shutdown: Shutdown) -> any
         let shutdown = shutdown.clone();
         async move {
             shutdown.wait().await;
+            agent.cancel_all();
             events.emit(Event::ShuttingDown);
         }
     });
