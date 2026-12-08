@@ -1,11 +1,20 @@
 //! What Halo can do: the [`Tool`] trait, the [`Registry`] of tools, and the safety [`Tier`] of every
-//! call (docs/IMPLEMENTATION_PLAN.md §13).
+//! call, which the [`AskMode`] turns into a [`Decision`] (docs/IMPLEMENTATION_PLAN.md §13, §23).
 //!
 //! Every tool takes JSON arguments that are checked against a typed struct before anything runs
 //! (unknown or missing fields are refused), and returns JSON that goes back to the model.
 
+#[cfg(windows)]
+pub mod desktop;
+pub mod edit;
 pub mod files;
+pub mod journal;
+#[cfg(windows)]
+mod recycle;
+pub mod safety;
 pub mod shell;
+#[cfg(windows)]
+pub mod system;
 pub mod util;
 
 use std::collections::BTreeMap;
@@ -20,18 +29,44 @@ use serde_json::Value;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// How risky a call is. Decides whether Halo asks first.
+/// How risky a call is. With the ask mode, decides whether Halo asks first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tier {
-    /// T0: only looks (read files, list folders, search).
+    /// Only looks (read files, list windows, read the screen).
     Read,
-    /// T1: changes something that can be undone.
+    /// Changes something that can be undone or is easy to redo (write a file, type, click).
     Write,
-    /// T2: destructive or reaches outside (run commands, delete, send, install).
+    /// Risky or reaches outside (run commands, delete, close apps, end processes, power).
     Danger,
-    /// T3: never (passwords, payments, disabling security).
+    /// Sends a message in the user's name (chat or mail apps): always asks.
+    Message,
+    /// Never (wipe disks, delete Windows' own folders, turn off security).
     Forbidden,
+}
+
+/// When Halo asks before acting (`safety.ask` in the config).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AskMode {
+    /// Acts without asking; only messages ask.
+    #[default]
+    Never,
+    /// Asks before [`Tier::Danger`] steps too.
+    Risky,
+    /// Asks before anything that changes something.
+    Always,
+}
+
+impl AskMode {
+    /// `"never"`, `"risky"` or `"always"`; anything else is [`AskMode::Never`] (the config is
+    /// already checked when it loads).
+    pub fn parse(text: &str) -> Self {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "risky" => Self::Risky,
+            "always" => Self::Always,
+            _ => Self::Never,
+        }
+    }
 }
 
 /// What the policy says about one call.
@@ -43,12 +78,17 @@ pub enum Decision {
     Deny(String),
 }
 
-/// Ask mode (the default): reads run freely; anything that changes or reaches outside asks.
-pub fn decide(tier: Tier) -> Decision {
-    match tier {
-        Tier::Read => Decision::Allow,
-        Tier::Write | Tier::Danger => Decision::Ask,
-        Tier::Forbidden => Decision::Deny("Halo never does this; do it yourself".into()),
+pub fn decide(tier: Tier, mode: AskMode) -> Decision {
+    match (tier, mode) {
+        (Tier::Read, _) | (Tier::Write, AskMode::Never | AskMode::Risky) | (Tier::Danger, AskMode::Never) => {
+            Decision::Allow
+        }
+        (Tier::Write | Tier::Danger, _) | (Tier::Message, _) => Decision::Ask,
+        (Tier::Forbidden, _) => Decision::Deny(
+            "Halo never does this (it could break Windows or lose data for good); tell the user to do it themselves \
+             if they really mean it"
+                .into(),
+        ),
     }
 }
 
@@ -57,14 +97,24 @@ pub fn decide(tier: Tier) -> Decision {
 pub struct ToolCx {
     /// The user's profile folder; relative paths start here.
     pub home: PathBuf,
+    /// Halo's data folder: the undo journal and its backups live here.
+    pub data_dir: PathBuf,
 }
 
 impl ToolCx {
-    pub fn for_current_user() -> Self {
-        Self { home: dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")) }
+    pub fn new(home: PathBuf, data_dir: PathBuf) -> Self {
+        Self { home, data_dir }
+    }
+
+    /// The current user's profile folder, with Halo's data in `data_dir`.
+    pub fn for_current_user(data_dir: PathBuf) -> Self {
+        Self::new(dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")), data_dir)
+    }
+
+    pub fn journal(&self) -> journal::Journal {
+        journal::Journal::new(&self.data_dir)
     }
 }
-
 /// A failed call. The message goes back to the model so it can correct itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolError(pub String);
@@ -123,14 +173,37 @@ pub struct Registry {
 }
 
 impl Registry {
-    /// Phase 1 set: files (list, find, read, search) and PowerShell (asks first).
+    /// Everything Halo can do: files (read, change, Recycle Bin, undo), PowerShell, and on Windows
+    /// the desktop (windows, screen, mouse, keyboard) and the system (processes, power, volume,
+    /// clipboard).
     pub fn builtin() -> Self {
         let mut registry = Self::default();
         registry.add(files::ListDir);
         registry.add(files::FindFiles);
         registry.add(files::ReadFile);
         registry.add(files::SearchText);
+        registry.add(edit::WriteFile);
+        registry.add(edit::MakeDir);
+        registry.add(edit::CopyPath);
+        registry.add(edit::MovePath);
+        registry.add(edit::DeletePath);
+        registry.add(edit::Undo);
         registry.add(shell::RunShell);
+        #[cfg(windows)]
+        {
+            registry.add(desktop::ListWindows);
+            registry.add(desktop::Launch);
+            registry.add(desktop::Window);
+            registry.add(desktop::Screen);
+            registry.add(desktop::Click);
+            registry.add(desktop::TypeText);
+            registry.add(desktop::PressKeys);
+            registry.add(desktop::SetValue);
+            registry.add(system::Processes);
+            registry.add(system::Power);
+            registry.add(system::Volume);
+            registry.add(system::Clipboard);
+        }
         registry
     }
 
@@ -159,9 +232,37 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(windows)]
     fn builtin_tools_are_sorted_and_described() {
         let registry = Registry::builtin();
-        assert_eq!(registry.names(), ["find_files", "list_dir", "read_file", "run_shell", "search_text"]);
+        assert_eq!(
+            registry.names(),
+            [
+                "click",
+                "clipboard",
+                "copy_path",
+                "delete_path",
+                "find_files",
+                "launch",
+                "list_dir",
+                "list_windows",
+                "make_dir",
+                "move_path",
+                "power",
+                "press_keys",
+                "processes",
+                "read_file",
+                "run_shell",
+                "screen",
+                "search_text",
+                "set_value",
+                "type_text",
+                "undo",
+                "volume",
+                "window",
+                "write_file",
+            ]
+        );
         for spec in registry.specs() {
             assert!(!spec.description.is_empty());
             assert_eq!(spec.schema["type"], "object", "{}", spec.name);
@@ -169,11 +270,20 @@ mod tests {
     }
 
     #[test]
-    fn policy_by_tier() {
-        assert_eq!(decide(Tier::Read), Decision::Allow);
-        assert_eq!(decide(Tier::Write), Decision::Ask);
-        assert_eq!(decide(Tier::Danger), Decision::Ask);
-        assert!(matches!(decide(Tier::Forbidden), Decision::Deny(_)));
+    fn policy_by_tier_and_mode() {
+        use AskMode::{Always, Never, Risky};
+        for mode in [Never, Risky, Always] {
+            assert_eq!(decide(Tier::Read, mode), Decision::Allow);
+            assert_eq!(decide(Tier::Message, mode), Decision::Ask);
+            assert!(matches!(decide(Tier::Forbidden, mode), Decision::Deny(_)));
+        }
+        assert_eq!(decide(Tier::Write, Never), Decision::Allow);
+        assert_eq!(decide(Tier::Danger, Never), Decision::Allow);
+        assert_eq!(decide(Tier::Write, Risky), Decision::Allow);
+        assert_eq!(decide(Tier::Danger, Risky), Decision::Ask);
+        assert_eq!(decide(Tier::Write, Always), Decision::Ask);
+        assert_eq!(AskMode::parse(" Risky "), Risky);
+        assert_eq!(AskMode::parse("whatever"), Never);
     }
 
     #[test]

@@ -1,8 +1,9 @@
 # Builds Halo (release) and installs it for the current user.
 #
-#   %LOCALAPPDATA%\Programs\Halo\halo.exe          the "Halo" app / CLI
+#   %LOCALAPPDATA%\Programs\Halo\halo-hud.exe      the Halo window (Alt+Space)
 #   %LOCALAPPDATA%\Programs\Halo\halo-daemon.exe   the always-on daemon (tray icon)
-#   "Halo" shortcuts on the Desktop and in the Start menu -> halo.exe
+#   %LOCALAPPDATA%\Programs\Halo\halo.exe          the CLI
+#   "Halo" shortcuts on the Desktop and in the Start menu -> halo-hud.exe
 #
 # Run it with gerar-app-halo.cmd (double-click) or:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install.ps1
@@ -11,25 +12,10 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $dest = Join-Path $env:LOCALAPPDATA 'Programs\Halo'
 $built = Join-Path $repo 'target\release'
-$ui = Join-Path $repo 'apps\hud\ui'
 
 Write-Host '==> Building Halo (release). The first build takes a few minutes...'
 Push-Location $repo
 try {
-    if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
-        throw 'Node.js and npm are required to build the Halo window. Install Node.js, then run this installer again.'
-    }
-    Push-Location $ui
-    try {
-        if (-not (Test-Path (Join-Path $ui 'node_modules'))) {
-            npm ci
-            if ($LASTEXITCODE -ne 0) { throw 'npm ci failed while installing the HUD dependencies.' }
-        }
-        npm run build
-        if ($LASTEXITCODE -ne 0) { throw 'The Halo window could not be built.' }
-    } finally {
-        Pop-Location
-    }
     cargo build --workspace --release
     if ($LASTEXITCODE -ne 0) { throw 'cargo build failed (see the errors above).' }
 } finally {
@@ -60,7 +46,7 @@ if ($stuck) {
 $installedHud = Join-Path $dest 'halo-hud.exe'
 $hudProcesses = Get-Process halo-hud -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $installedHud }
 foreach ($process in $hudProcesses) {
-    if (-not $process.CloseMainWindow()) { $process | Stop-Process -Force }
+    $process | Stop-Process -Force
 }
 $deadline = (Get-Date).AddSeconds(5)
 while ((Get-Process halo-hud -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $installedHud }) -and (Get-Date) -lt $deadline) {
@@ -71,9 +57,8 @@ Get-Process halo-hud -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq 
 Write-Host "==> Installing to $dest"
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
 Copy-Item (Join-Path $built 'halo.exe'), (Join-Path $built 'halo-daemon.exe'), (Join-Path $built 'halo-hud.exe') -Destination $dest -Force
-# GNU builds of the HUD load WebView2 through this DLL (MSVC builds link it in, and have no DLL).
-$loader = Join-Path $built 'WebView2Loader.dll'
-if (Test-Path $loader) { Copy-Item $loader -Destination $dest -Force }
+# Left by the old WebView HUD.
+Remove-Item (Join-Path $dest 'WebView2Loader.dll') -ErrorAction SilentlyContinue
 $app = Join-Path $dest 'halo.exe'
 $hud = Join-Path $dest 'halo-hud.exe'
 $daemon = Join-Path $dest 'halo-daemon.exe'

@@ -3,11 +3,14 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// Turns what the model wrote into a real path: strips quotes, expands `~` and `%VAR%`, and makes
-/// relative paths start at the user's profile folder.
+/// Turns what the model wrote into a real path: strips quotes, expands `~` and `%VAR%`, uses
+/// backslashes, and makes relative paths start at the user's profile folder.
 pub fn resolve_path(input: &str, home: &Path) -> PathBuf {
     let trimmed = input.trim().trim_matches('"');
     let expanded = expand_env(trimmed);
+    // Windows takes either slash; one kind reads better in results.
+    #[cfg(windows)]
+    let expanded = expanded.replace('/', "\\");
     let path = if expanded == "~" {
         home.to_path_buf()
     } else if let Some(rest) = expanded.strip_prefix("~/").or_else(|| expanded.strip_prefix("~\\")) {

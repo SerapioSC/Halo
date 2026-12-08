@@ -28,7 +28,7 @@ use halo_gemini::{
 };
 use halo_protocol::methods::{CostSummary, PriceInfo};
 use halo_protocol::{Event, RunOutcome, TokenUsage};
-use halo_tools::{Decision, Registry, ToolCx, ToolError, decide};
+use halo_tools::{AskMode, Decision, Registry, ToolCx, ToolError, decide};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
@@ -56,6 +56,8 @@ pub struct Settings {
     pub max_steps: u32,
     pub max_cost_per_run_usd: f64,
     pub max_cost_per_day_usd: f64,
+    /// When to ask before a tool call (`safety.ask`).
+    pub ask: AskMode,
 }
 
 impl Settings {
@@ -66,6 +68,7 @@ impl Settings {
             max_steps: config.agent.max_steps,
             max_cost_per_run_usd: config.agent.max_cost_per_run_usd,
             max_cost_per_day_usd: config.agent.max_cost_per_day_usd,
+            ask: AskMode::parse(&config.safety.ask),
         }
     }
 }
@@ -409,7 +412,7 @@ impl Agent {
                     Some(other) => Err(Stop::failed(format!("Gemini stopped without an answer ({other})"))),
                 };
             }
-            let responses = self.call_tools(session, run_id, tally.steps, calls, cancel).await?;
+            let responses = self.call_tools(session, run_id, tally.steps, calls, settings.ask, cancel).await?;
             session.push(Content::user(responses));
         }
     }
@@ -457,6 +460,16 @@ impl Agent {
             };
             match result {
                 Ok(stream) => return Ok(stream),
+                // A quota that resets in hours (the free tier's daily limit): waiting will not help.
+                Err(e) if e.retry_after().is_some_and(|after| after > MAX_RETRY_DELAY) => {
+                    let after = e.retry_after().unwrap_or_default();
+                    return Err(Stop::failed(format!(
+                        "Gemini's quota for {} is used up; it takes requests again in {}. Wait, or pick another model \
+                         (gemini.model in the config). Gemini said: {e}",
+                        settings.model,
+                        human_wait(after)
+                    )));
+                }
                 Err(e) if e.is_retryable() && attempt < MAX_RETRIES => {
                     attempt += 1;
                     let delay = e.retry_after().unwrap_or(Duration::from_secs(2u64.pow(attempt))).min(MAX_RETRY_DELAY);
@@ -483,6 +496,7 @@ impl Agent {
         run_id: &str,
         step: u32,
         calls: Vec<FunctionCall>,
+        ask: AskMode,
         cancel: &Cancel,
     ) -> Result<Vec<Part>, Stop> {
         // Decide (and ask) one call at a time, so approvals come up in order…
@@ -501,7 +515,7 @@ impl Agent {
             });
             let plan = match tool {
                 None => Plan::Refuse(format!("there is no tool named {:?}", call.name)),
-                Some(tool) => match decide(tool.tier(&call.args)) {
+                Some(tool) => match decide(tool.tier(&call.args), ask) {
                     Decision::Allow => Plan::Run(tool),
                     Decision::Deny(reason) => Plan::Refuse(reason),
                     Decision::Ask => {
@@ -614,6 +628,16 @@ fn result_note(output: &Value) -> String {
 }
 
 /// A Gemini error in words the user can act on.
+/// `50400 s` → `14 h 0 min`.
+fn human_wait(wait: Duration) -> String {
+    let minutes = wait.as_secs().div_ceil(60);
+    match (minutes / 60, minutes % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
 fn explain(error: &GeminiError) -> String {
     match error {
         GeminiError::Api { status: 400 | 401 | 403, message, .. }

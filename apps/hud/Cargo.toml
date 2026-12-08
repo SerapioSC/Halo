@@ -1,6 +1,6 @@
 [package]
 name = "halo-hud"
-description = "Halo's face: the HUD window (Tauri 2 + Svelte 5)."
+description = "Halo's face: a native HUD window (egui), a compact command bar with the orb."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,25 +10,18 @@ publish.workspace = true
 name = "halo-hud"
 path = "src/main.rs"
 
-[features]
-default = ["custom-protocol"]
-# Serves the built UI (ui\dist) from inside the exe. Turn it off to use the Vite dev server with hot
-# reload: `npm run dev` in ui\, then `cargo run -p halo-hud --no-default-features`.
-custom-protocol = ["tauri/custom-protocol"]
-
 [build-dependencies]
 halo-build.workspace = true
-tauri-build = { version = "2", features = [] }
 
 [dependencies]
-anyhow.workspace = true
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "clipboard", "accesskit"] }
+egui_commonmark = { version = "0.27.0", default-features = false }
 halo-client.workspace = true
 halo-core.workspace = true
 halo-protocol.workspace = true
+raw-window-handle = "0.6.2"
 serde.workspace = true
 serde_json.workspace = true
-tauri = { version = "2", features = [] }
-tauri-plugin-single-instance = "2"
 tokio.workspace = true
 
 [target.'cfg(windows)'.dependencies]

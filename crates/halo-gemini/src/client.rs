@@ -177,10 +177,10 @@ fn error_from_value(error: &Value, status: u16, retry_after: Option<Duration>) -
     }
 }
 
-/// `"23s"` / `"1.5s"` → a duration.
+/// `"23s"` / `"1.5s"` → a duration (at most two days: a daily quota says when it resets).
 fn parse_seconds(text: &str) -> Option<Duration> {
     let secs: f64 = text.trim().strip_suffix('s')?.parse().ok()?;
-    (secs.is_finite() && secs >= 0.0).then(|| Duration::from_secs_f64(secs.min(3_600.0)))
+    (secs.is_finite() && secs >= 0.0).then(|| Duration::from_secs_f64(secs.min(172_800.0)))
 }
 
 #[cfg(test)]

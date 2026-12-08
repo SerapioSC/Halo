@@ -3,7 +3,6 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 use crate::Event;
 
@@ -84,8 +83,7 @@ pub struct OkResult {
     pub ok: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SendParams {
     /// Continue this conversation; `None` starts a new one.
     #[serde(default)]
@@ -93,8 +91,7 @@ pub struct SendParams {
     pub text: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SendResult {
     pub session_id: String,
     pub run_id: String,
@@ -111,13 +108,11 @@ pub struct CancelParams {
     pub run_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CostSummary {
     /// UTC day, `YYYY-MM-DD`.
     pub day: String,
     pub today_usd: f64,
-    #[ts(type = "number")]
     pub today_runs: u64,
     pub max_per_run_usd: f64,
     pub max_per_day_usd: f64,
@@ -126,16 +121,14 @@ pub struct CostSummary {
     pub price: Option<PriceInfo>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PriceInfo {
     pub input: f64,
     pub output: f64,
     pub cached_input: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyStatus {
     pub configured: bool,
     /// `"environment"` or `"credential_manager"`.
@@ -144,36 +137,30 @@ pub struct KeyStatus {
     pub masked: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionInfo {
     pub session_id: String,
     /// The first message, shortened.
     pub title: String,
-    #[ts(type = "number")]
     pub started_ms: u64,
-    #[ts(type = "number")]
     pub updated_ms: u64,
     pub runs: u32,
     /// A run of this conversation is in progress.
     pub running: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionList {
     /// Newest first. Only conversations since the daemon started.
     pub sessions: Vec<SessionInfo>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TranscriptParams {
     pub session_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Transcript {
     pub session_id: String,
     /// The events of the conversation's runs, in order; consecutive text deltas of a run are
@@ -181,6 +168,5 @@ pub struct Transcript {
     pub events: Vec<Event>,
     /// Sequence number of the last event the daemon had emitted when this was taken: live events
     /// with a greater `seq` come after it.
-    #[ts(type = "number")]
     pub last_seq: u64,
 }

@@ -25,6 +25,7 @@ pub struct Config {
     pub gemini: Gemini,
     pub agent: Agent,
     pub hud: Hud,
+    pub safety: Safety,
 }
 
 /// The HUD window (`halo-hud`).
@@ -39,6 +40,31 @@ pub struct Hud {
 impl Default for Hud {
     fn default() -> Self {
         Self { hotkey: crate::hotkey::DEFAULT_HUD_HOTKEY.into() }
+    }
+}
+
+/// How freely Halo acts on the PC.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Safety {
+    /// When Halo asks before a tool call: one of [`ASK_MODES`].
+    /// - "never": it acts without asking (deletions still go to the Recycle Bin and can be undone);
+    /// - "risky": it asks before risky steps (run commands, delete, close apps, power);
+    /// - "always": it asks before anything that changes something.
+    ///
+    /// Whatever the mode, sending a message in a chat or mail app asks first, and a few things are
+    /// never done (wiping disks, deleting Windows' own folders).
+    pub ask: String,
+    /// Global hotkey that stops everything Halo is doing; "off" for none. Read when the daemon starts.
+    pub stop_hotkey: String,
+}
+
+pub const ASK_MODES: [&str; 3] = ["never", "risky", "always"];
+pub const DEFAULT_STOP_HOTKEY: &str = "Ctrl+Alt+Backspace";
+
+impl Default for Safety {
+    fn default() -> Self {
+        Self { ask: "never".into(), stop_hotkey: DEFAULT_STOP_HOTKEY.into() }
     }
 }
 
@@ -149,6 +175,22 @@ impl Config {
             if !value.is_finite() || *value <= 0.0 {
                 fixes.push(format!("agent.{name} {value} must be a positive number; using {default}"));
                 *value = default;
+            }
+        }
+
+        let ask = self.safety.ask.trim().to_ascii_lowercase();
+        if ASK_MODES.contains(&ask.as_str()) {
+            self.safety.ask = ask;
+        } else {
+            fixes.push(format!("safety.ask {:?} is not one of {ASK_MODES:?}; using \"never\"", self.safety.ask));
+            self.safety.ask = Safety::default().ask;
+        }
+        match crate::hotkey::parse(&self.safety.stop_hotkey) {
+            Ok(Some(hotkey)) => self.safety.stop_hotkey = crate::hotkey::format(&hotkey),
+            Ok(None) => self.safety.stop_hotkey = "off".into(),
+            Err(e) => {
+                fixes.push(format!("safety.stop_hotkey: {e}; using {DEFAULT_STOP_HOTKEY:?}"));
+                self.safety.stop_hotkey = DEFAULT_STOP_HOTKEY.into();
             }
         }
 

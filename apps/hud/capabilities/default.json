@@ -1,7 +1,0 @@
-{
-  "$schema": "../gen/schemas/desktop-schema.json",
-  "identifier": "default",
-  "description": "What the HUD's web page may do: Halo's own commands, events, and dragging its window.",
-  "windows": ["main"],
-  "permissions": ["core:default", "core:window:allow-start-dragging"]
-}

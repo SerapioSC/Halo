@@ -1,3 +1,0 @@
-[env]
-# Where `cargo test -p halo-protocol` writes the protocol's TypeScript types (ts-rs): the HUD imports them.
-TS_RS_EXPORT_DIR = { value = "apps/hud/ui/src/lib/protocol", relative = true }

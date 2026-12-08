@@ -1,4 +1,5 @@
-//! `run_shell`: one PowerShell command, with a timeout. Tier T2: the user approves every call.
+//! `run_shell`: one PowerShell command, with a timeout. Risky ([`Tier::Danger`]); catastrophic
+//! commands are refused (see [`crate::safety::shell_tier`]).
 
 use std::process::Stdio;
 use std::time::Duration;
@@ -31,9 +32,9 @@ impl Tool for RunShell {
     }
 
     fn description(&self) -> &'static str {
-        "Run one Windows PowerShell 5.1 command and return its exit code and output. The user must approve \
-         every call, so prefer the file tools when they can do the job, and never use this to delete, install, \
-         change settings or reach the network unless the user asked for exactly that."
+        "Run one Windows PowerShell 5.1 command and return its exit code and output. Prefer the dedicated tools \
+         when they can do the job: they are safer (delete_path uses the Recycle Bin, changes can be undone). Never \
+         use this to delete files permanently, and never to send messages or mail."
     }
 
     fn schema(&self) -> Value {
@@ -48,8 +49,8 @@ impl Tool for RunShell {
         })
     }
 
-    fn tier(&self, _args: &Value) -> Tier {
-        Tier::Danger
+    fn tier(&self, args: &Value) -> Tier {
+        crate::safety::shell_tier(args["command"].as_str().unwrap_or_default())
     }
 
     fn describe(&self, args: &Value) -> String {
@@ -132,7 +133,7 @@ mod tests {
     #[tokio::test]
     async fn runs_powershell_and_captures_utf8() {
         let dir = tempfile::tempdir().unwrap();
-        let cx = ToolCx { home: dir.path().to_path_buf() };
+        let cx = ToolCx::new(dir.path().to_path_buf(), dir.path().to_path_buf());
         let out = RunShell.run(json!({"command": "Write-Output 'olá'; exit 3"}), cx).await.unwrap();
         assert_eq!(out["exit_code"], 3);
         assert_eq!(out["stdout"], "olá");
@@ -141,13 +142,14 @@ mod tests {
     #[tokio::test]
     async fn timeouts_stop_the_command() {
         let dir = tempfile::tempdir().unwrap();
-        let cx = ToolCx { home: dir.path().to_path_buf() };
+        let cx = ToolCx::new(dir.path().to_path_buf(), dir.path().to_path_buf());
         let out = RunShell.run(json!({"command": "Start-Sleep -Seconds 30", "timeout_secs": 1}), cx).await.unwrap();
         assert_eq!(out["timed_out"], true);
     }
 
     #[test]
-    fn always_needs_approval() {
+    fn is_risky_and_refuses_catastrophes() {
         assert_eq!(RunShell.tier(&json!({"command": "Get-Date"})), Tier::Danger);
+        assert_eq!(RunShell.tier(&json!({"command": "Format-Volume -DriveLetter D"})), Tier::Forbidden);
     }
 }

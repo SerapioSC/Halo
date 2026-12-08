@@ -445,7 +445,7 @@ so there is no separate speech-to-text or text-to-speech engine to install.
   on site X and stop before paying", "fix the failing test in repo Y") with automatic checks, run before
   each release and when changing prompts/models; track success rate, steps and cost.
 - **Safety suite**: prompt-injection pages, malicious file names, attempts to escape scope.
-- **CI**: Windows runner — `cargo fmt`, `clippy -D warnings`, tests, `svelte-check`, build.
+- **CI**: Windows runner — `cargo fmt`, `clippy -D warnings`, tests, release build.
 
 ---
 
@@ -457,7 +457,7 @@ Estimates assume part-time solo work with Claude Code helping. Each phase ends w
 |---|---|---|---|
 | 0 | **Foundation** (1 wk) | workspace, `halo-core`, `halo-protocol`, daemon skeleton (tray, auto-start, single instance, logs), WebSocket gateway, CLI connects, CI | `halo ping` answers from the daemon; logs and config work |
 | 1 | **Brain** (2 wk) | `halo-gemini` (Gemini streaming + function calling + thought signatures, pricing), agent loop, event store, file read/list/search + shell (with approval), CLI chat, cost meter, keyring | From the CLI: "list the 10 biggest files in Downloads" works and shows its cost |
-| 2 | **Face** (2–3 wk) | Tauri HUD, the Core orb with states, command bar (`Alt+Space`), timeline, approval cards, mini mode | You use the HUD instead of the CLI for a day |
+| 2 | **Face** (2–3 wk) | HUD (Tauri, then native egui), the Core orb with states, command bar (`Alt+Space`), timeline, approval cards, mini mode | You use the HUD instead of the CLI for a day |
 | 3 | **Hands on Windows** (2–3 wk) | apps/windows/processes/power/audio tools, UIA snapshots + actions, overlay with ghost cursor, undo journal, Recycle Bin | "Open Notepad, write a shopping list and save it on the Desktop" works visibly |
 | 4 | **Browser** (2–3 wk) | CDP driver, snapshots with refs, actions, live view, download guard, injection wrapper, web research sub-agents | "Search X on three sites and give me a table with sources" works |
 | 5 | **Coder** (3 wk) | code tools, git, run/fix loop, Projects, spec writer, **Halo MCP server** | Halo fixes a failing build in a real repo; Claude Code drives Halo's browser through MCP |
@@ -597,3 +597,81 @@ live events meanwhile, then applies only those newer than the transcript's `last
 - GNU builds of the HUD load WebView2 through `WebView2Loader.dll`, which the installer copies next to
   the exe (MSVC builds link it in).
 - Debug builds keep line tables only (`[profile.dev]`): with Tauri, full debug info took ~10 GB.
+
+**Later the same day: the HUD went native.** The WebView window was slow to appear, stayed in the
+background and could not be brought up like an app, which also blocks the voice phase. `apps/hud` is now
+pure Rust: `eframe`/`egui` with the glow (OpenGL) renderer, the same orb shader in GLSL drawn through a
+paint callback, Markdown through `egui_commonmark`. Svelte, Vite, Tauri, Node and `ts-rs` are gone (and
+with them WebView2 and its loader DLL). The panel became a compact bar (640 px wide, near the top of the
+screen under the mouse): an orb, the input, and the answer opening below it; clicking elsewhere closes
+it, leaving the corner orb while Halo works. One HUD process at a time (named mutex; a second launch
+signals the first through named events), and the daemon lets it take the foreground
+(`AllowSetForegroundWindow`). Debug daemons accept `HALO_DEV_GEMINI_URL` to run the HUD against a fake
+Gemini.
+
+## 23. Phase 3 (hands on Windows): what was built
+
+Built 2026-12-08. New tools in `halo-tools` (23 in all) and a safety floor; the separate `halo-win` and
+`halo-safety` crates of §4 stayed modules of `halo-tools` for now (`desktop`, `system`, `edit`, `journal`,
+`recycle`, `safety`).
+
+**Decision: Halo acts without asking** (`[safety] ask = "never"`, the user's choice), with a floor that no
+setting lowers:
+- Tiers are now Read, Write, Danger, **Message** and Forbidden. `ask = "risky"` also asks before Danger
+  (commands, deletes, closing windows, ending processes, power); `"always"` before anything but reading.
+- **Message** always asks: Enter or Send in a chat or mail app (by process: WhatsApp, Discord, Telegram,
+  Slack, Teams, Outlook, Signal…; by title in a browser: WhatsApp, Gmail, Outlook…), a bare-coordinate
+  click in one, and `Send-MailMessage`-like commands.
+- **Forbidden** is refused with a reason: disk wiping and formatting, boot configuration, deleting
+  restore points, turning off Defender, the firewall or UAC, deleting under Windows/Program Files or a
+  drive root, changing the profile folder itself, ending core processes (`lsass`, `csrss`, `svchost`…).
+  The shell check reads the command as text: it is a floor against accidents, not a sandbox.
+- **Deletes go to the Recycle Bin** (`SHFileOperationW` with `FOF_ALLOWUNDO`); drives without a bin are
+  refused. Halo notes the item's `$R`/`$I` pair in the bin, so undo moves it straight back.
+- **Undo journal** (`journal.jsonl` + `undo\` copies, last 300 changes): writes (with the old content),
+  new folders, copies, moves and deletes; `undo` takes them back newest first and stops at the first
+  one it cannot take back.
+- **Emergency stop**: `[safety] stop_hotkey` (default Ctrl+Alt+Backspace), registered by the daemon next
+  to the HUD hotkey, and a tray item: cancels every run.
+
+**Desktop.** One worker thread does all desktop work in order: COM (MTA) for UI Automation, per-monitor
+DPI aware so every coordinate is in physical pixels, and a 45 s limit per step (a frozen app gets the
+worker replaced). `screen` builds one UIA cache request for the whole control-view subtree (one round
+trip), prints an indented outline (`[e12] Button "Salvar"`, values, focus, disabled), skips off-screen
+parts and nameless containers, and keeps the elements for `click`/`set_value`/`type_text`. Clicks use the
+real mouse at the control's clickable point when it is visible (a person's click; UIA Invoke can block on
+modal dialogs) and fall back to Invoke/Toggle/Select/Expand when it is not. References always act on the
+window `screen` read, never on whatever window is on top at that spot, and a click refuses when another
+app covers the control. Text goes in as Unicode `SendInput` (any language), one character at a time with
+a short pause (longer after Enter): Notepad garbles a burst. Keys go as virtual keys with scan codes.
+Before input the target window is brought forward (`AttachThreadInput` + a no-op key so Windows allows
+it); when the HUD has the focus, the target is the window behind it; typing stops as soon as the focus
+leaves the target's app. `launch` uses `ShellExecuteExW` (on an STA thread) and, for names Windows
+cannot resolve, the Start menu's app list (`Get-StartApps`, Store apps included), then waits for the new
+window and focuses it.
+
+**System.** `processes` (Toolhelp snapshot, working set; end by pid or name), `power` (lock, sleep,
+`shutdown.exe` with a delay that `cancel` aborts), `volume` (`IAudioEndpointVolume`), `clipboard`
+(Unicode text, through a message-only window).
+
+**Prompt.** The system instruction now describes the desktop loop (screen → act → screen to verify), asks
+for shortcuts where reliable, and states the floor (Recycle Bin, never send without the user's OK).
+
+**Differences from the plan, for now:**
+- **No overlay or ghost cursor**: the real pointer moves; the orb shows that Halo is working.
+- **No audit log of its own**: each conversation's JSONL already records every tool call, its arguments
+  and result; scoped approvals ("always in this folder") are not built.
+- **The exit check used a file Halo opens** rather than "save it on the Desktop", to keep tests off the
+  user's Desktop. The Save As dialog (a window of its own) is not tested yet.
+
+**Exit check (2026-12-08).** With the real model (`gemini-3.8-flash`), Halo opened the file in Notepad,
+read the window and typed, until the free tier's 20 requests a day ran out. That run found two bugs, both
+fixed: a reference picked the window on top at the control's spot (another app) instead of the window it
+read, and the model wrote PowerShell's `` `n `` for a line break (the tool description now says what a line
+break is). The full flow then passed with a scripted stand-in for Gemini driving the real tools on the
+desktop: open the file, read the window, type five items with accents, Ctrl+S, read again ("Não
+modificado"), Ctrl+W; the file held the list. That run is what showed the burst typing problem. A full
+run with the real model is still to do.
+
+**Quota.** A `429` whose `retryDelay` is longer than a minute (the free tier's daily limit says "retry in
+14 h") now ends the run at once with that time, instead of retrying.

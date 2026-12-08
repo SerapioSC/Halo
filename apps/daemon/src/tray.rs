@@ -1,5 +1,6 @@
-//! The tray icon and the HUD hotkey. Both need a thread with a Win32 message loop: the main thread
-//! runs it; clicks and key presses are forwarded as [`TrayCommand`]s to the async side.
+//! The tray icon and the global hotkeys (open the HUD, stop everything). They need a thread with a
+//! Win32 message loop: the main thread runs it; clicks and key presses are forwarded as
+//! [`TrayCommand`]s to the async side.
 
 use std::os::windows::process::CommandExt;
 use std::process::Command;
@@ -20,8 +21,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::Shutdown;
 
-/// Id of the HUD hotkey on this thread.
+/// Ids of the hotkeys on this thread.
 const HUD_HOTKEY_ID: i32 = 1;
+const STOP_HOTKEY_ID: i32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
@@ -29,6 +31,8 @@ pub enum TrayCommand {
     OpenHud {
         toggle: bool,
     },
+    /// Stop everything Halo is doing (the emergency stop hotkey or the menu).
+    StopAll,
     OpenLogs,
     OpenConfig,
     ToggleAutostart,
@@ -40,6 +44,8 @@ pub struct TrayOptions {
     pub autostart: bool,
     /// Global hotkey for the HUD; `None` for none.
     pub hotkey: Option<Hotkey>,
+    /// Global hotkey that stops every run; `None` for none.
+    pub stop_hotkey: Option<Hotkey>,
 }
 
 /// Id of the calling thread; pass it to [`request_quit`] from other threads.
@@ -63,6 +69,11 @@ pub fn run(options: TrayOptions, commands: mpsc::UnboundedSender<TrayCommand>) -
         None => "Open Halo".to_string(),
     };
     let open_hud = MenuItem::new(open_label, true, None);
+    let stop_label = match &options.stop_hotkey {
+        Some(key) => format!("Stop everything\t{}", hotkey::format(key)),
+        None => "Stop everything".to_string(),
+    };
+    let stop_all = MenuItem::new(stop_label, true, None);
     let open_logs = MenuItem::new("Open logs folder", true, None);
     let open_config = MenuItem::new("Show config file", true, None);
     let autostart = CheckMenuItem::new("Start with Windows", true, options.autostart, None);
@@ -73,6 +84,7 @@ pub fn run(options: TrayOptions, commands: mpsc::UnboundedSender<TrayCommand>) -
         &title,
         &PredefinedMenuItem::separator(),
         &open_hud,
+        &stop_all,
         &PredefinedMenuItem::separator(),
         &open_logs,
         &open_config,
@@ -83,6 +95,7 @@ pub fn run(options: TrayOptions, commands: mpsc::UnboundedSender<TrayCommand>) -
 
     let routes = [
         (open_hud.id().clone(), TrayCommand::OpenHud { toggle: false }),
+        (stop_all.id().clone(), TrayCommand::StopAll),
         (open_logs.id().clone(), TrayCommand::OpenLogs),
         (open_config.id().clone(), TrayCommand::OpenConfig),
         (autostart.id().clone(), TrayCommand::ToggleAutostart),
@@ -109,7 +122,8 @@ pub fn run(options: TrayOptions, commands: mpsc::UnboundedSender<TrayCommand>) -
         .with_icon(halo_icon()?)
         .build()?;
 
-    let hotkey_registered = options.hotkey.as_ref().is_some_and(register_hotkey);
+    let hotkey_registered = options.hotkey.as_ref().is_some_and(|key| register_hotkey(key, HUD_HOTKEY_ID, "HUD"));
+    let stop_registered = options.stop_hotkey.as_ref().is_some_and(|key| register_hotkey(key, STOP_HOTKEY_ID, "stop"));
 
     // SAFETY: standard Win32 message loop on the thread that created the tray window.
     unsafe {
@@ -123,11 +137,18 @@ pub fn run(options: TrayOptions, commands: mpsc::UnboundedSender<TrayCommand>) -
                 let _ = commands.send(TrayCommand::OpenHud { toggle: true });
                 continue;
             }
+            if msg.message == WM_HOTKEY && msg.wParam == STOP_HOTKEY_ID as usize {
+                let _ = commands.send(TrayCommand::StopAll);
+                continue;
+            }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
         if hotkey_registered {
             UnregisterHotKey(std::ptr::null_mut(), HUD_HOTKEY_ID);
+        }
+        if stop_registered {
+            UnregisterHotKey(std::ptr::null_mut(), STOP_HOTKEY_ID);
         }
     }
 
@@ -136,9 +157,9 @@ pub fn run(options: TrayOptions, commands: mpsc::UnboundedSender<TrayCommand>) -
     Ok(())
 }
 
-/// Registers the HUD hotkey for this thread. Another app may own the same keys (PowerToys Run
-/// also uses Alt+Space): then Halo logs it and the tray icon still opens the HUD.
-fn register_hotkey(key: &Hotkey) -> bool {
+/// Registers a hotkey for this thread. Another app may own the same keys (PowerToys Run also uses
+/// Alt+Space): then Halo logs it and the tray menu still does the same thing.
+fn register_hotkey(key: &Hotkey, id: i32, what: &str) -> bool {
     let mut modifiers = MOD_NOREPEAT;
     for (on, flag) in [(key.ctrl, MOD_CONTROL), (key.alt, MOD_ALT), (key.shift, MOD_SHIFT), (key.win, MOD_WIN)] {
         if on {
@@ -146,25 +167,34 @@ fn register_hotkey(key: &Hotkey) -> bool {
         }
     }
     // SAFETY: a thread-level hotkey (no window); unregistered on this same thread in `run`.
-    let ok = unsafe { RegisterHotKey(std::ptr::null_mut(), HUD_HOTKEY_ID, modifiers, key.vk) } != 0;
+    let ok = unsafe { RegisterHotKey(std::ptr::null_mut(), id, modifiers, key.vk) } != 0;
     let name = hotkey::format(key);
     if ok {
-        tracing::info!(hotkey = %name, "HUD hotkey registered");
+        tracing::info!(hotkey = %name, "{what} hotkey registered");
     } else {
         tracing::warn!(
             hotkey = %name,
-            "could not register the HUD hotkey (another app uses it); change hud.hotkey in the config"
+            "could not register the {what} hotkey (another app uses it); change it in the config"
         );
     }
     ok
 }
 
 /// Handles tray clicks and hotkey presses until the channel closes.
-pub async fn handle_commands(mut commands: mpsc::UnboundedReceiver<TrayCommand>, paths: Paths, shutdown: Shutdown) {
+pub async fn handle_commands(
+    mut commands: mpsc::UnboundedReceiver<TrayCommand>,
+    paths: Paths,
+    shutdown: Shutdown,
+    stop_all: Arc<dyn Fn() + Send + Sync>,
+) {
     while let Some(command) = commands.recv().await {
         tracing::debug!(?command, "tray");
         match command {
             TrayCommand::OpenHud { toggle } => crate::hud::open(toggle),
+            TrayCommand::StopAll => {
+                tracing::info!("stop everything");
+                stop_all();
+            }
             TrayCommand::OpenLogs => open_explorer(&format!("\"{}\"", paths.log_dir().display())),
             TrayCommand::OpenConfig => open_explorer(&format!("/select,\"{}\"", paths.config_file().display())),
             TrayCommand::ToggleAutostart => {

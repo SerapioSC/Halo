@@ -55,6 +55,7 @@ pub struct Daemon {
     server: JoinHandle<()>,
     gateway: gateway::GatewayState,
     gateway_file: PathBuf,
+    agent: Arc<Agent>,
 }
 
 /// Opens the gateway on `127.0.0.1`, publishes `run\gateway.json` and starts serving clients.
@@ -80,7 +81,7 @@ pub async fn start_with(
         gemini_base_url: options.gemini_base_url,
         data_dir: paths.data_dir().to_path_buf(),
         tools: Registry::builtin(),
-        tool_cx: ToolCx::for_current_user(),
+        tool_cx: ToolCx::for_current_user(paths.data_dir().to_path_buf()),
         key: options.gemini_key,
         events: {
             let events = events.clone();
@@ -116,6 +117,7 @@ pub async fn start_with(
     tokio::spawn({
         let events = events.clone();
         let shutdown = shutdown.clone();
+        let agent = agent.clone();
         async move {
             shutdown.wait().await;
             agent.cancel_all();
@@ -125,7 +127,7 @@ pub async fn start_with(
 
     events.emit(Event::DaemonStarted { version: halo_core::VERSION.to_string() });
     tracing::info!(port, "gateway listening on 127.0.0.1");
-    Ok(Daemon { port, events, shutdown, server, gateway: state, gateway_file })
+    Ok(Daemon { port, events, shutdown, server, gateway: state, gateway_file, agent })
 }
 
 impl Daemon {
@@ -135,6 +137,13 @@ impl Daemon {
 
     pub fn events(&self) -> &EventBus {
         &self.events
+    }
+
+    /// Stops every run now (the emergency stop hotkey). Returns a function so the tray thread can
+    /// hold it.
+    pub fn stopper(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let agent = self.agent.clone();
+        Arc::new(move || agent.cancel_all())
     }
 
     /// Waits for the shutdown signal, lets clients say goodbye, and removes the gateway file.

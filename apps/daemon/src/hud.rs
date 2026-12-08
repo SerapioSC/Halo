@@ -1,6 +1,6 @@
-//! Opening the HUD (`halo-hud.exe`, next to the daemon). The HUD runs only while it is in use, so
-//! the always-on daemon owns the ways to open it: the hotkey, the tray icon and its menu.
-//! A running HUD receives the request through its single-instance hand-off and just shows itself.
+//! Opening the HUD (`halo-hud.exe`, next to the daemon). The always-on daemon owns the ways to open
+//! it: the hotkey, the tray icon and its menu. Each one launches `halo-hud.exe`; a HUD that is
+//! already running gets the request from that launch (a named event) and shows itself.
 
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
@@ -21,6 +21,9 @@ pub fn open(toggle: bool) {
         tracing::warn!("{} is missing; build it with `cargo build -p halo-hud`", exe.display());
         return;
     }
+    // The daemon just got the hotkey or the click, so it may hand the foreground on: without this,
+    // Windows would keep the HUD behind the app in front.
+    allow_foreground();
     let result = Command::new(&exe)
         .arg(if toggle { "--toggle" } else { "--show" })
         .stdin(Stdio::null())
@@ -30,5 +33,13 @@ pub fn open(toggle: bool) {
         .spawn();
     if let Err(e) = result {
         tracing::error!("could not start {}: {e}", exe.display());
+    }
+}
+
+fn allow_foreground() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+    // SAFETY: a plain call without pointers.
+    unsafe {
+        AllowSetForegroundWindow(ASFW_ANY);
     }
 }

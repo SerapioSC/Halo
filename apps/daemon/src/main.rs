@@ -61,12 +61,13 @@ fn run(args: Args) -> anyhow::Result<ExitCode> {
 
     // Valid after `ConfigStore::open` sanitized it; "off" (or anything else) means no hotkey.
     let hud_hotkey = halo_core::hotkey::parse(&config.get().hud.hotkey).ok().flatten();
+    let stop_hotkey = halo_core::hotkey::parse(&config.get().safety.stop_hotkey).ok().flatten();
 
     let runtime =
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("halo-rt").enable_all().build()?;
 
     let shutdown = Shutdown::new();
-    let daemon = runtime.block_on(halo_daemon::start(paths.clone(), config, shutdown.clone()))?;
+    let daemon = runtime.block_on(halo_daemon::start_with(paths.clone(), config, shutdown.clone(), options()))?;
 
     runtime.spawn({
         let shutdown = shutdown.clone();
@@ -81,7 +82,8 @@ fn run(args: Args) -> anyhow::Result<ExitCode> {
     if args.no_tray {
         runtime.block_on(shutdown.wait());
     } else {
-        run_tray(&runtime, &paths, &shutdown, daemon.port(), hud_hotkey);
+        let hotkeys = Hotkeys { hud: hud_hotkey, stop: stop_hotkey };
+        run_tray(&runtime, &paths, &shutdown, &daemon, hotkeys);
     }
 
     runtime.block_on(daemon.stopped());
@@ -90,19 +92,24 @@ fn run(args: Args) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+struct Hotkeys {
+    hud: Option<halo_core::hotkey::Hotkey>,
+    stop: Option<halo_core::hotkey::Hotkey>,
+}
+
 #[cfg(windows)]
 fn run_tray(
     runtime: &tokio::runtime::Runtime,
     paths: &Paths,
     shutdown: &Shutdown,
-    port: u16,
-    hotkey: Option<halo_core::hotkey::Hotkey>,
+    daemon: &halo_daemon::Daemon,
+    hotkeys: Hotkeys,
 ) {
     use halo_daemon::{autostart, tray};
 
     let thread_id = tray::current_thread_id();
     let (commands, command_rx) = tokio::sync::mpsc::unbounded_channel();
-    runtime.spawn(tray::handle_commands(command_rx, paths.clone(), shutdown.clone()));
+    runtime.spawn(tray::handle_commands(command_rx, paths.clone(), shutdown.clone(), daemon.stopper()));
 
     // Whatever stops the daemon (tray, Ctrl+C, `halo stop`) also ends the tray's message loop.
     runtime.spawn({
@@ -119,9 +126,10 @@ fn run_tray(
     });
 
     let options = tray::TrayOptions {
-        tooltip: format!("Halo — gateway on port {port}"),
+        tooltip: format!("Halo — gateway on port {}", daemon.port()),
         autostart: autostart::is_enabled().unwrap_or(false),
-        hotkey,
+        hotkey: hotkeys.hud,
+        stop_hotkey: hotkeys.stop,
     };
     if let Err(e) = tray::run(options, commands) {
         tracing::error!("tray icon failed, running without it: {e:#}");
@@ -135,8 +143,23 @@ fn run_tray(
     runtime: &tokio::runtime::Runtime,
     _paths: &Paths,
     shutdown: &Shutdown,
-    _port: u16,
-    _hotkey: Option<halo_core::hotkey::Hotkey>,
+    _daemon: &halo_daemon::Daemon,
+    _hotkeys: Hotkeys,
 ) {
     runtime.block_on(shutdown.wait());
+}
+
+/// Debug builds only: `HALO_DEV_GEMINI_URL` points the daemon at a fake Gemini (to work on the
+/// HUD without spending tokens). The real key is never sent there.
+fn options() -> halo_daemon::DaemonOptions {
+    match std::env::var("HALO_DEV_GEMINI_URL") {
+        Ok(url) if cfg!(debug_assertions) => {
+            tracing::warn!(%url, "using a fake Gemini (HALO_DEV_GEMINI_URL)");
+            halo_daemon::DaemonOptions {
+                gemini_base_url: url,
+                gemini_key: std::sync::Arc::new(|| Ok(Some("dev-key-not-real".into()))),
+            }
+        }
+        _ => halo_daemon::DaemonOptions::default(),
+    }
 }

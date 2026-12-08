@@ -65,6 +65,11 @@ fn key_code(name: &str) -> Option<u32> {
         "tab" => 0x09,
         "insert" => 0x2D,
         "pause" => 0x13,
+        "backspace" => 0x08,
+        "esc" | "escape" => 0x1B,
+        "delete" | "del" => 0x2E,
+        "home" => 0x24,
+        "end" => 0x23,
         "`" | "backquote" => 0xC0,
         _ => {
             let mut chars = lower.chars();
@@ -89,6 +94,11 @@ fn key_name(vk: u32) -> String {
         0x09 => "Tab".into(),
         0x2D => "Insert".into(),
         0x13 => "Pause".into(),
+        0x08 => "Backspace".into(),
+        0x1B => "Esc".into(),
+        0x2E => "Delete".into(),
+        0x24 => "Home".into(),
+        0x23 => "End".into(),
         0xC0 => "`".into(),
         0x41..=0x5A | 0x30..=0x39 => char::from_u32(vk).map(String::from).unwrap_or_default(),
         0x70..=0x87 => format!("F{}", vk - 0x6F),

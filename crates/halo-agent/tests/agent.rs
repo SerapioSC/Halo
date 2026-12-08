@@ -13,7 +13,7 @@ use axum::routing::post;
 use halo_agent::{Agent, AgentOptions, Settings};
 use halo_gemini::{UsageMetadata, cost_usd, price_for};
 use halo_protocol::{Event, RunOutcome};
-use halo_tools::{Registry, ToolCx};
+use halo_tools::{AskMode, Registry, ToolCx};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -61,6 +61,7 @@ fn settings() -> Settings {
         max_steps: 10,
         max_cost_per_run_usd: 1.0,
         max_cost_per_day_usd: 5.0,
+        ask: AskMode::Never,
     }
 }
 
@@ -82,7 +83,7 @@ async fn harness(replies: Vec<Reply>, key: Option<&'static str>) -> Harness {
         gemini_base_url: format!("http://{address}"),
         data_dir: data.path().to_path_buf(),
         tools: Registry::builtin(),
-        tool_cx: ToolCx { home: home.path().to_path_buf() },
+        tool_cx: ToolCx::new(home.path().to_path_buf(), data.path().to_path_buf()),
         key: Arc::new(move || Ok(key.map(String::from))),
         events: Arc::new(move |event| {
             let _ = tx.send(event);
@@ -209,7 +210,7 @@ async fn finds_the_biggest_file_with_signatures_kept_and_costs_counted() {
         .iter()
         .map(|d| d["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["find_files", "list_dir", "read_file", "run_shell", "search_text"]);
+    assert_eq!(names, Registry::builtin().names(), "every tool, sorted by name");
     assert_eq!(first["generationConfig"]["thinkingConfig"]["thinkingLevel"], "LOW");
     assert_eq!(first["toolConfig"]["functionCallingConfig"]["mode"], "AUTO");
 
@@ -261,7 +262,8 @@ async fn risky_tools_wait_for_approval_and_a_no_is_respected() {
     )
     .await;
 
-    let (_, run_id) = h.agent.send(None, "crie um arquivo", settings()).unwrap();
+    let risky = Settings { ask: AskMode::Risky, ..settings() };
+    let (_, run_id) = h.agent.send(None, "crie um arquivo", risky).unwrap();
     let approval_id = h.approval().await;
     assert!(h.agent.respond_approval(&approval_id, false));
     assert!(!h.agent.respond_approval(&approval_id, true), "an approval is answered once");
@@ -300,6 +302,28 @@ async fn rate_limits_are_waited_out() {
 }
 
 #[tokio::test]
+async fn a_daily_quota_stops_at_once() {
+    let mut h = harness(
+        vec![Reply::Error(
+            429,
+            json!({"error": {"code": 429, "message": "Quota exceeded", "status": "RESOURCE_EXHAUSTED",
+                "details": [{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "50400s"}]}}),
+        )],
+        Some("test-key"),
+    )
+    .await;
+
+    let (_, run_id) = h.agent.send(None, "oi", settings()).unwrap();
+    let events = h.finish(&run_id).await;
+    let (outcome, message, _, _) = finished(&events);
+    assert_eq!(outcome, RunOutcome::Failed);
+    let message = message.unwrap();
+    assert!(message.contains("again in 14 h"), "{message}");
+    assert!(!events.iter().any(|e| matches!(e, Event::GeminiWaiting { .. })), "no point waiting 14 hours");
+    assert_eq!(h.requests().len(), 1);
+}
+
+#[tokio::test]
 async fn no_key_fails_clearly_without_calling_gemini() {
     let mut h = harness(vec![], None).await;
     let (_, run_id) = h.agent.send(None, "oi", settings()).unwrap();
@@ -327,7 +351,8 @@ async fn cancel_during_an_approval_leaves_a_valid_history() {
     )
     .await;
 
-    let (session_id, run_id) = h.agent.send(None, "que horas são?", settings()).unwrap();
+    let risky = Settings { ask: AskMode::Risky, ..settings() };
+    let (session_id, run_id) = h.agent.send(None, "que horas são?", risky).unwrap();
     h.approval().await;
     assert!(h.agent.cancel(&run_id));
     let events = h.finish(&run_id).await;

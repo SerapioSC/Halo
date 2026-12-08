@@ -1,49 +1,36 @@
-//! `halo-hud`: Halo's face. A Tauri window whose page (Svelte, in `ui\`) draws the daemon's events;
-//! everything else happens in Rust (`bridge`: the daemon link, `window`: modes and placement).
-//! One instance at a time: a second launch (the hotkey, the tray, the shortcut) hands its
-//! arguments to the running one and exits.
+//! `halo-hud`: Halo's face, a native window (egui on OpenGL). A compact command bar with the orb
+//! that opens near the top of the screen (Alt+Space), the latest answer under it, and a mini orb
+//! for the corner while Halo works.
+//!
+//! - `app`: the window and what it draws;
+//! - `link`: the connection to the daemon, on its own thread;
+//! - `conversation`: the conversation folded from the daemon's events;
+//! - `orb`: the shader;
+//! - `instance`, `place`: one HUD per Halo home, and window placement (Win32).
 
 // Release builds have no console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod bridge;
-mod window;
+mod app;
+mod conversation;
+mod instance;
+mod link;
+mod orb;
+mod place;
+mod text;
+
+use instance::{Instance, Signal};
 
 fn main() {
-    let state_file = halo_core::Paths::resolve().ok().map(|paths| paths.data_dir().join("hud.json"));
-    let result = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| window::handle_args(app, &args)))
-        .manage(bridge::Bridge::default())
-        .manage(window::Hud::new(state_file))
-        .invoke_handler(tauri::generate_handler![
-            bridge::status,
-            bridge::start_daemon,
-            bridge::send,
-            bridge::respond_approval,
-            bridge::cancel,
-            bridge::cost_summary,
-            bridge::key_status,
-            bridge::save_key,
-            bridge::sessions,
-            bridge::transcript,
-            bridge::open_url,
-            window::hud_panel,
-            window::hud_mini,
-            window::hud_hide,
-            window::hud_fit,
-            window::hud_mini_moved,
-            window::hud_busy,
-            window::hud_mode,
-            window::hud_quit,
-        ])
-        .setup(|app| {
-            bridge::spawn(app.handle().clone());
-            let args: Vec<String> = std::env::args().collect();
-            window::handle_args(app.handle(), &args);
-            Ok(())
-        })
-        .run(tauri::generate_context!());
-    if let Err(e) = result {
+    let signal = if std::env::args().any(|a| a == "--toggle") { Signal::Toggle } else { Signal::Show };
+    let paths = halo_core::Paths::resolve().ok();
+    let home = paths.as_ref().map_or_else(String::new, |p| p.data_dir().display().to_string());
+    let listener = match instance::claim(&home, signal) {
+        Instance::First(listener) => listener,
+        Instance::Handed => return,
+    };
+    let state_file = paths.map(|p| p.data_dir().join("hud.json"));
+    if let Err(e) = app::run(listener, state_file) {
         eprintln!("halo-hud: {e}");
         std::process::exit(1);
     }

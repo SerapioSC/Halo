@@ -19,7 +19,7 @@ const MAX_SCAN_ENTRIES: usize = 300_000;
 const SKIPPED_DIRS: [&str; 6] =
     [".git", "node_modules", "target", "$recycle.bin", "system volume information", ".venv"];
 
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     job: impl FnOnce() -> Result<T, ToolError> + Send + 'static,
 ) -> Result<T, ToolError> {
     tokio::task::spawn_blocking(job).await.map_err(|e| ToolError(format!("the tool crashed: {e}")))?
@@ -513,7 +513,7 @@ mod tests {
     use super::*;
 
     fn cx(home: &Path) -> ToolCx {
-        ToolCx { home: home.to_path_buf() }
+        ToolCx::new(home.to_path_buf(), home.join(".halo-test"))
     }
 
     fn sample_tree() -> tempfile::TempDir {
