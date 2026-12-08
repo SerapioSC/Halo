@@ -59,6 +59,9 @@ fn run(args: Args) -> anyhow::Result<ExitCode> {
         tracing::warn!("config: {fix}");
     }
 
+    // Valid after `ConfigStore::open` sanitized it; "off" (or anything else) means no hotkey.
+    let hud_hotkey = halo_core::hotkey::parse(&config.get().hud.hotkey).ok().flatten();
+
     let runtime =
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("halo-rt").enable_all().build()?;
 
@@ -78,7 +81,7 @@ fn run(args: Args) -> anyhow::Result<ExitCode> {
     if args.no_tray {
         runtime.block_on(shutdown.wait());
     } else {
-        run_tray(&runtime, &paths, &shutdown, daemon.port());
+        run_tray(&runtime, &paths, &shutdown, daemon.port(), hud_hotkey);
     }
 
     runtime.block_on(daemon.stopped());
@@ -88,7 +91,13 @@ fn run(args: Args) -> anyhow::Result<ExitCode> {
 }
 
 #[cfg(windows)]
-fn run_tray(runtime: &tokio::runtime::Runtime, paths: &Paths, shutdown: &Shutdown, port: u16) {
+fn run_tray(
+    runtime: &tokio::runtime::Runtime,
+    paths: &Paths,
+    shutdown: &Shutdown,
+    port: u16,
+    hotkey: Option<halo_core::hotkey::Hotkey>,
+) {
     use halo_daemon::{autostart, tray};
 
     let thread_id = tray::current_thread_id();
@@ -112,6 +121,7 @@ fn run_tray(runtime: &tokio::runtime::Runtime, paths: &Paths, shutdown: &Shutdow
     let options = tray::TrayOptions {
         tooltip: format!("Halo — gateway on port {port}"),
         autostart: autostart::is_enabled().unwrap_or(false),
+        hotkey,
     };
     if let Err(e) = tray::run(options, commands) {
         tracing::error!("tray icon failed, running without it: {e:#}");
@@ -121,6 +131,12 @@ fn run_tray(runtime: &tokio::runtime::Runtime, paths: &Paths, shutdown: &Shutdow
 }
 
 #[cfg(not(windows))]
-fn run_tray(runtime: &tokio::runtime::Runtime, _paths: &Paths, shutdown: &Shutdown, _port: u16) {
+fn run_tray(
+    runtime: &tokio::runtime::Runtime,
+    _paths: &Paths,
+    shutdown: &Shutdown,
+    _port: u16,
+    _hotkey: Option<halo_core::hotkey::Hotkey>,
+) {
     runtime.block_on(shutdown.wait());
 }

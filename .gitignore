@@ -1,4 +1,6 @@
 /target/
 node_modules/
+/apps/hud/ui/dist/
+/apps/hud/gen/
 .env
 *.log

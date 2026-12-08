@@ -22,6 +22,20 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/hud/ui/package-lock.json
+
+      # The HUD exe embeds apps/hud/ui/dist, so the page is built before any cargo step.
+      - name: HUD page (type check, build)
+        working-directory: apps/hud/ui
+        run: |
+          npm ci
+          npm run check
+          npm run build
+
       - name: Format
         run: cargo fmt --all -- --check
 
@@ -30,6 +44,10 @@ jobs:
 
       - name: Test
         run: cargo test --workspace
+
+      # The tests regenerate the HUD's TypeScript types (ts-rs): they must match what is committed.
+      - name: HUD types up to date
+        run: git diff --exit-code -- apps/hud/ui/src/lib/protocol
 
       - name: Release build
         run: cargo build --workspace --release

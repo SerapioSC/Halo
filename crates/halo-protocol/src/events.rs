@@ -1,20 +1,23 @@
-//! Events the daemon broadcasts. Clients draw from these: the CLI prints them, the HUD (Phase 2)
-//! animates them.
+//! Events the daemon broadcasts. Clients draw from these: the CLI prints them, the HUD animates them.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use ts_rs::TS;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[ts(export)]
 pub enum Event {
     DaemonStarted {
         version: String,
     },
     ClientConnected {
+        #[ts(type = "number")]
         client_id: u64,
         client: String,
     },
     ClientDisconnected {
+        #[ts(type = "number")]
         client_id: u64,
         client: String,
     },
@@ -26,11 +29,14 @@ pub enum Event {
         run_id: String,
         session_id: String,
         model: String,
+        /// The user's message.
+        text: String,
     },
     /// Gemini is rate-limited or busy; Halo waits and tries again.
     GeminiWaiting {
         run_id: String,
         attempt: u32,
+        #[ts(type = "number")]
         delay_ms: u64,
         reason: String,
     },
@@ -86,8 +92,9 @@ pub enum Event {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
+#[ts(export)]
 pub enum RunOutcome {
     /// The model gave its answer.
     Done,
@@ -100,15 +107,20 @@ pub enum RunOutcome {
 }
 
 /// Tokens used by a run, summed over its steps.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct TokenUsage {
     /// Prompt tokens, cached ones included.
+    #[ts(type = "number")]
     pub input: u64,
     /// Prompt tokens served from Gemini's cache (cheaper).
+    #[ts(type = "number")]
     pub cached: u64,
     /// Answer tokens.
+    #[ts(type = "number")]
     pub output: u64,
     /// Thinking tokens (billed as output).
+    #[ts(type = "number")]
     pub thoughts: u64,
 }
 
@@ -121,13 +133,17 @@ impl TokenUsage {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct EventEnvelope {
     /// Increases by one for every event the daemon emits.
+    #[ts(type = "number")]
     pub seq: u64,
     /// Unix time in milliseconds.
+    #[ts(type = "number")]
     pub at_ms: u64,
     #[serde(flatten)]
+    #[ts(flatten)]
     pub event: Event,
 }
 

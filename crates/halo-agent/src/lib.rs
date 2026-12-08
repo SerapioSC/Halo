@@ -267,6 +267,7 @@ impl Agent {
             run_id: run_id.clone(),
             session_id: session_id.clone(),
             model: settings.model.clone(),
+            text: text.clone(),
         });
         tracing::info!(%run_id, %session_id, model = %settings.model, "run started");
 

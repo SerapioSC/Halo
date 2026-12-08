@@ -15,8 +15,9 @@ pub use rpc::{Notification, Request, Response, RpcError, ServerMessage};
 
 use serde::{Deserialize, Serialize};
 
-/// Bumped on breaking changes to methods or events. 2: agent runs (Phase 1).
-pub const PROTOCOL_VERSION: u32 = 2;
+/// Bumped on breaking changes to methods or events. 2: agent runs (Phase 1). 3: conversation
+/// list and transcripts, the user's text in `run_started` (Phase 2).
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Path of the WebSocket endpoint on the gateway.
 pub const WS_PATH: &str = "/ws";

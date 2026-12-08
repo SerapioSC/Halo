@@ -5,7 +5,7 @@
 > and safe by default.
 
 Status: draft v1 · 2026-12-08 · replaces the old Halo (dock + widgets), which was deleted.
-Progress: Phase 0 done; Phase 1 built (see §21 for what was built and where it differs from this plan).
+Progress: Phase 0 done; Phase 1 built (§21); Phase 2 built (§22), its exit check (a day on the HUD) in progress.
 
 ---
 
@@ -551,3 +551,49 @@ Cancel (Ctrl+C) and failures leave a valid history behind, so the next message i
 - **Arguments are checked by typed structs** (`serde`, `deny_unknown_fields`) instead of `schemars` +
   a separate validator; a bad argument goes back to the model as an error.
 - **No `models.list` check at startup yet**: an unknown model id is explained when the first request fails.
+
+## 22. Phase 2 (face): what was built
+
+Built 2026-12-08. New: `apps/hud` (`halo-hud`, Tauri 2 + Svelte 5 + TypeScript + Vite), `crates/halo-build`.
+Protocol 3 adds `session.list` and `session.transcript`; `run_started` carries the request text.
+
+**How the pieces talk.** The HUD never sees the gateway token: its Rust side connects with `halo-client`
+(starting the daemon if needed), forwards events to the page (`halo-event`) and exposes commands. One HUD
+process at a time (single-instance plugin). The daemon owns `Alt+Space` (`RegisterHotKey` on the tray
+thread; `[hud] hotkey` in the config) and the tray's left click: both run `halo-hud.exe --toggle`. The HUD
+quits after 10 minutes hidden and idle, and when the daemon shuts down.
+
+**Reopening.** The daemon keeps each conversation's events in memory (50 conversations, 4000 events each;
+text deltas merged), numbered under the same lock as live events. The HUD asks for the transcript, buffers
+live events meanwhile, then applies only those newer than the transcript's `last_seq`: no gap, no repeat.
+
+**Surfaces.**
+- *Orb*: a WebGL2 shader (noise sphere, orbit rings, ripples, breathing). Each state eases its parameters
+  over ~0.4 s and has its own frame rate (idle 24 fps, offline 10, active 60); nothing is drawn while the
+  window is hidden; reduced motion slows it and drops the ripples; a CSS glow stands in without WebGL2.
+- *Command bar* on top of the panel; the newest request right under it.
+- *Timeline*: each request, its tool calls on a thin trace line (running, done, failed), the streamed
+  answer (Markdown, sanitized), then steps, tokens and cost.
+- *Approval*: an amber band with the exact command; Allow (Ctrl+Enter) or Deny (Esc).
+- *Mini mode*: a 96 px always-on-top orb; drag to move (position saved in `hud.json`), click to reopen.
+  A permission request while hidden brings it up.
+- Key setup in the HUD (stored in Credential Manager by the HUD's Rust side).
+
+**Differences from the plan, for now:**
+- **WebGL2, not WebGPU**: WebView2 has both, but WebGL2 is enough for one fragment shader and is simpler.
+- **No live views, mission control, boot sequence or sounds**: they come with the phases that need them.
+- **Approvals are Allow/Deny only**; "always for this scope" comes with `halo-safety` (Phase 3).
+- **UI text is Brazilian Portuguese** (one module, `ui/src/lib/text.ts`); daemon messages are still in
+  English. Decision §19.4 stays open.
+- **Types are generated**: `ts-rs` writes the page's TypeScript types from `halo-protocol` during
+  `cargo test`; CI fails if the committed ones are stale.
+
+**Windows build notes.**
+- Every exe that pulls in the tray menu or Tauri imports `TaskDialogIndirect`, which needs Common Controls
+  v6 and so an application manifest; without it Windows refuses to start the program (`0xC0000139`).
+  `halo-build` embeds it. On GNU, gcc always links MinGW's `default-manifest.o` and ld will not merge a
+  second manifest, so `halo-build` compiles Halo's manifest into a file of that name and puts it first on
+  gcc's search path (`-B`).
+- GNU builds of the HUD load WebView2 through `WebView2Loader.dll`, which the installer copies next to
+  the exe (MSVC builds link it in).
+- Debug builds keep line tables only (`[profile.dev]`): with Tauri, full debug info took ~10 GB.

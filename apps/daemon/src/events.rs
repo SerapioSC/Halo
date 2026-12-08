@@ -1,11 +1,15 @@
-//! In-process event bus. Every client that subscribed gets every event, in order.
+//! In-process event bus. Every client that subscribed gets every event, in order. Run events are
+//! also kept per conversation ([`Transcripts`]) under the same lock that numbers them, so a
+//! transcript and the live stream line up exactly by `seq`.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use halo_protocol::methods::{SessionInfo, Transcript};
 use halo_protocol::{Event, EventEnvelope};
 use tokio::sync::broadcast;
+
+use crate::transcripts::Transcripts;
 
 /// Events kept for slow subscribers before they start missing some (answers stream as many small
 /// text events).
@@ -14,7 +18,13 @@ const CAPACITY: usize = 4096;
 #[derive(Clone)]
 pub struct EventBus {
     tx: broadcast::Sender<EventEnvelope>,
-    seq: Arc<AtomicU64>,
+    state: Arc<Mutex<State>>,
+}
+
+#[derive(Default)]
+struct State {
+    seq: u64,
+    transcripts: Transcripts,
 }
 
 impl Default for EventBus {
@@ -26,22 +36,38 @@ impl Default for EventBus {
 impl EventBus {
     pub fn new() -> Self {
         let (tx, _) = broadcast::channel(CAPACITY);
-        Self { tx, seq: Arc::default() }
+        Self { tx, state: Arc::default() }
     }
 
     /// Publishes an event and returns its sequence number.
     pub fn emit(&self, event: Event) -> u64 {
-        let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut state = self.state.lock().expect("event bus lock");
+        state.seq += 1;
+        let seq = state.seq;
+        let at_ms = now_ms();
         tracing::debug!(seq, ?event, "event");
-        // No subscribers is fine: nobody is watching.
-        let _ = self.tx.send(EventEnvelope { seq, at_ms: now_ms(), event });
+        state.transcripts.record(at_ms, &event);
+        // No subscribers is fine: nobody is watching. Sending never blocks.
+        let _ = self.tx.send(EventEnvelope { seq, at_ms, event });
         seq
     }
 
     /// A receiver for future events, plus the last sequence number emitted before it.
     pub fn subscribe(&self) -> (u64, broadcast::Receiver<EventEnvelope>) {
-        let rx = self.tx.subscribe();
-        (self.seq.load(Ordering::SeqCst), rx)
+        let state = self.state.lock().expect("event bus lock");
+        (state.seq, self.tx.subscribe())
+    }
+
+    /// Recent conversations, newest first.
+    pub fn sessions(&self) -> Vec<SessionInfo> {
+        self.state.lock().expect("event bus lock").transcripts.list()
+    }
+
+    /// A conversation's events and the `seq` they are current up to; `None` if unknown.
+    pub fn transcript(&self, session_id: &str) -> Option<Transcript> {
+        let state = self.state.lock().expect("event bus lock");
+        let events = state.transcripts.events(session_id)?;
+        Some(Transcript { session_id: session_id.to_string(), events, last_seq: state.seq })
     }
 }
 
@@ -64,5 +90,21 @@ mod tests {
         let got = rx.recv().await.unwrap();
         assert_eq!(got.seq, 2);
         assert_eq!(got.event, Event::ShuttingDown);
+    }
+
+    #[test]
+    fn transcripts_line_up_with_seq() {
+        let bus = EventBus::new();
+        bus.emit(Event::RunStarted {
+            run_id: "r".into(),
+            session_id: "s".into(),
+            model: "m".into(),
+            text: "hi".into(),
+        });
+        bus.emit(Event::TextDelta { run_id: "r".into(), text: "hello".into() });
+        let transcript = bus.transcript("s").unwrap();
+        assert_eq!((transcript.events.len(), transcript.last_seq), (2, 2));
+        assert_eq!(bus.sessions()[0].title, "hi");
+        assert!(bus.transcript("other").is_none());
     }
 }

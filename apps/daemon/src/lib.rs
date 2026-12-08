@@ -6,9 +6,12 @@ pub mod gateway;
 pub mod instance;
 pub mod logging;
 pub mod shutdown;
+pub mod transcripts;
 
 #[cfg(windows)]
 pub mod autostart;
+#[cfg(windows)]
+pub mod hud;
 #[cfg(windows)]
 pub mod tray;
 

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/daemon", "apps/cli"]
+members = ["crates/*", "apps/daemon", "apps/cli", "apps/hud"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,6 +16,7 @@ halo-client = { path = "crates/halo-client" }
 halo-gemini = { path = "crates/halo-gemini" }
 halo-tools = { path = "crates/halo-tools" }
 halo-agent = { path = "crates/halo-agent" }
+halo-build = { path = "crates/halo-build" }
 
 # external
 anyhow = "1.0.105"
@@ -37,7 +38,8 @@ tracing = "0.1.44"
 tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 tray-icon = "0.28.0"
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_System_Console", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+ts-rs = { version = "12.0.1", features = ["serde-json-impl", "no-serde-warnings"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_System_Console", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 winreg = "0.56.0"
 
 [workspace.lints.rust]
@@ -46,6 +48,14 @@ unsafe_op_in_unsafe_fn = "deny"
 [workspace.lints.clippy]
 dbg_macro = "warn"
 todo = "warn"
+
+# Debug builds keep line tables for backtraces but no full debug info: with Tauri in the
+# workspace, full debug info made target\debug about 10 GB.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
 
 [profile.release]
 lto = "thin"

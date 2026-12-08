@@ -24,6 +24,22 @@ pub struct Config {
     pub gateway: Gateway,
     pub gemini: Gemini,
     pub agent: Agent,
+    pub hud: Hud,
+}
+
+/// The HUD window (`halo-hud`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Hud {
+    /// Global hotkey that opens the HUD, e.g. "Alt+Space" or "Ctrl+Shift+H"; "off" for none.
+    /// Read when the daemon starts.
+    pub hotkey: String,
+}
+
+impl Default for Hud {
+    fn default() -> Self {
+        Self { hotkey: crate::hotkey::DEFAULT_HUD_HOTKEY.into() }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,6 +149,15 @@ impl Config {
             if !value.is_finite() || *value <= 0.0 {
                 fixes.push(format!("agent.{name} {value} must be a positive number; using {default}"));
                 *value = default;
+            }
+        }
+
+        match crate::hotkey::parse(&self.hud.hotkey) {
+            Ok(Some(hotkey)) => self.hud.hotkey = crate::hotkey::format(&hotkey),
+            Ok(None) => self.hud.hotkey = "off".into(),
+            Err(e) => {
+                fixes.push(format!("hud.hotkey: {e}; using {:?}", crate::hotkey::DEFAULT_HUD_HOTKEY));
+                self.hud.hotkey = Hud::default().hotkey;
             }
         }
 
@@ -304,6 +329,21 @@ mod tests {
         assert_eq!(report.fixes.len(), 2, "{:?}", report.fixes);
         assert_eq!(store.get().gemini.thinking_level, "high");
         assert_eq!(store.get().agent, Agent::default());
+    }
+
+    #[test]
+    fn hud_hotkey_is_normalized_or_replaced() {
+        let mut c = Config::default();
+        assert_eq!(c.hud.hotkey, "Alt+Space");
+        c.hud.hotkey = "shift+ctrl+h".into();
+        assert!(c.sanitize().is_empty());
+        assert_eq!(c.hud.hotkey, "Ctrl+Shift+H");
+        c.hud.hotkey = "OFF".into();
+        assert!(c.sanitize().is_empty());
+        assert_eq!(c.hud.hotkey, "off");
+        c.hud.hotkey = "Space".into();
+        assert_eq!(c.sanitize().len(), 1);
+        assert_eq!(c.hud.hotkey, "Alt+Space");
     }
 
     #[test]

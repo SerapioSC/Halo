@@ -9,6 +9,8 @@
 //! # Ok(()) }
 //! ```
 
+pub mod launch;
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -18,9 +20,11 @@ use futures_util::{SinkExt, StreamExt};
 use halo_core::Paths;
 use halo_protocol::methods::{
     self, ApprovalParams, AuthParams, AuthResult, CancelParams, CostSummary, DaemonInfo, KeyStatus, OkResult,
-    PingResult, SendParams, SendResult, SubscribeResult,
+    PingResult, SendParams, SendResult, SessionList, SubscribeResult, Transcript, TranscriptParams,
 };
+
 use halo_protocol::{EventEnvelope, GatewayInfo, Request, RpcError, ServerMessage};
+pub use launch::connect_or_start;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -48,6 +52,12 @@ pub enum ClientError {
     Closed,
     #[error("the daemon did not answer in time")]
     Timeout,
+    #[error("{0} not found; build it with `cargo build -p halo-daemon`")]
+    DaemonMissing(String),
+    #[error("could not start {path}: {source}")]
+    Spawn { path: String, source: std::io::Error },
+    #[error("the daemon did not come up within 10 s; see `halo logs`")]
+    StartTimeout,
 }
 
 pub type Result<T, E = ClientError> = std::result::Result<T, E>;
@@ -204,6 +214,16 @@ impl Client {
 
     pub async fn key_status(&self) -> Result<KeyStatus> {
         self.call(methods::KEY_STATUS, ()).await
+    }
+
+    /// Recent conversations, newest first.
+    pub async fn sessions(&self) -> Result<SessionList> {
+        self.call(methods::SESSION_LIST, ()).await
+    }
+
+    /// A conversation's events, to redraw it.
+    pub async fn transcript(&self, session_id: &str) -> Result<Transcript> {
+        self.call(methods::SESSION_TRANSCRIPT, TranscriptParams { session_id: session_id.to_string() }).await
     }
 
     /// Subscribes to daemon events. Can be called once per connection.

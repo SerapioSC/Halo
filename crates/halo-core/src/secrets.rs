@@ -44,6 +44,12 @@ pub fn delete_gemini_key() -> io::Result<bool> {
     imp::delete(GEMINI_KEY_TARGET)
 }
 
+/// Whether pasted text could be a Gemini API key: one long word (they look like `AIza…`).
+pub fn plausible_gemini_key(key: &str) -> bool {
+    let key = key.trim();
+    key.len() >= 20 && !key.chars().any(char::is_whitespace)
+}
+
 /// A key shortened for display: `AIza…9xQk`.
 pub fn mask(key: &str) -> String {
     let chars: Vec<char> = key.chars().collect();

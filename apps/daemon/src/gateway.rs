@@ -20,7 +20,7 @@ use halo_agent::{Agent, Settings};
 use halo_core::{ConfigStore, Paths};
 use halo_protocol::methods::{
     self, ApprovalParams, AuthParams, AuthResult, CancelParams, DaemonInfo, KeyStatus, OkResult, PingResult,
-    SendParams, SendResult, SubscribeResult,
+    SendParams, SendResult, SessionList, SubscribeResult, TranscriptParams,
 };
 use halo_protocol::rpc::codes;
 use halo_protocol::{Event, Notification, PROTOCOL_VERSION, Request, Response, RpcError, WS_PATH};
@@ -303,6 +303,16 @@ fn handle(
             }),
             Err(e) => Err(RpcError::new(codes::INTERNAL_ERROR, format!("could not read the key: {e}"))),
         },
+        methods::SESSION_LIST => to_value(SessionList { sessions: state.0.events.sessions() }),
+        methods::SESSION_TRANSCRIPT => {
+            params::<TranscriptParams>(request.params).and_then(|p| match state.0.events.transcript(&p.session_id) {
+                Some(transcript) => to_value(transcript),
+                None => Err(RpcError::new(
+                    codes::REFUSED,
+                    format!("unknown conversation {:?} (the daemon may have restarted)", p.session_id),
+                )),
+            })
+        }
         methods::AUTH => Err(RpcError::new(codes::INVALID_REQUEST, "already authenticated")),
         other => Err(RpcError::new(codes::METHOD_NOT_FOUND, format!("unknown method {other:?}"))),
     };

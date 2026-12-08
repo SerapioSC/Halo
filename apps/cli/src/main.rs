@@ -157,24 +157,7 @@ async fn run(command: Command, own_window: bool) -> anyhow::Result<()> {
 /// Connects to the daemon, starting it first if it is not running.
 /// Returns the client and whether this call had to start it.
 async fn ensure_running(paths: &Paths) -> anyhow::Result<(Client, bool)> {
-    if let Ok(client) = Client::connect_discovered(paths, CLIENT_NAME).await {
-        return Ok((client, false));
-    }
-
-    let exe = std::env::current_exe()?.with_file_name(if cfg!(windows) { "halo-daemon.exe" } else { "halo-daemon" });
-    if !exe.exists() {
-        bail!("{} not found; build it with `cargo build -p halo-daemon`", exe.display());
-    }
-    spawn_detached(&exe)?;
-
-    let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(10) {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        if let Ok(client) = Client::connect_discovered(paths, CLIENT_NAME).await {
-            return Ok((client, true));
-        }
-    }
-    bail!("the daemon did not come up within 10 s; see `halo logs`")
+    Ok(halo_client::connect_or_start(paths, CLIENT_NAME).await?)
 }
 
 async fn start(paths: &Paths) -> anyhow::Result<()> {
@@ -277,7 +260,7 @@ fn key(action: KeyAction) -> anyhow::Result<()> {
 
 fn save_key(key: &str) -> anyhow::Result<()> {
     let key = key.trim();
-    if key.len() < 20 || key.chars().any(char::is_whitespace) {
+    if !secrets::plausible_gemini_key(key) {
         bail!("that does not look like a Gemini API key (they are one long word, e.g. AIza…)");
     }
     secrets::set_gemini_key(key).context("could not save the key in Windows Credential Manager")?;
@@ -285,59 +268,6 @@ fn save_key(key: &str) -> anyhow::Result<()> {
     if std::env::var_os(secrets::GEMINI_KEY_ENV).is_some() {
         println!("Note: {} is set in this environment and takes precedence.", secrets::GEMINI_KEY_ENV);
     }
-    Ok(())
-}
-
-/// Starts the daemon fully detached: no console, its own process group, and **no inherited
-/// handles**. `std::process::Command` always lets the child inherit every inheritable handle of
-/// this process; when we run inside a script those include the script's output pipes, and a
-/// long-lived daemon holding them makes the script wait forever. So this calls `CreateProcessW`
-/// directly with `bInheritHandles = FALSE`. Environment variables (e.g. `HALO_HOME`) still pass.
-#[cfg(windows)]
-fn spawn_detached(exe: &Path) -> anyhow::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{
-        CREATE_NEW_PROCESS_GROUP, CreateProcessW, DETACHED_PROCESS, PROCESS_INFORMATION, STARTUPINFOW,
-    };
-
-    let application: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
-    // CreateProcessW may write to the command line buffer, so it must be our own mutable copy.
-    let mut command_line: Vec<u16> = Vec::new();
-    command_line.push(u16::from(b'"'));
-    command_line.extend(exe.as_os_str().encode_wide());
-    command_line.extend([u16::from(b'"'), 0]);
-
-    // SAFETY: zeroed STARTUPINFOW / PROCESS_INFORMATION are valid initial values; every pointer
-    // passed is either null or points to a live, NUL-terminated buffer owned by this function.
-    unsafe {
-        let mut startup: STARTUPINFOW = std::mem::zeroed();
-        startup.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
-        let mut process: PROCESS_INFORMATION = std::mem::zeroed();
-        let ok = CreateProcessW(
-            application.as_ptr(),
-            command_line.as_mut_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
-            DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
-            std::ptr::null(),
-            std::ptr::null(),
-            &startup,
-            &mut process,
-        );
-        if ok == 0 {
-            return Err(std::io::Error::last_os_error()).with_context(|| format!("could not start {}", exe.display()));
-        }
-        CloseHandle(process.hProcess);
-        CloseHandle(process.hThread);
-    }
-    Ok(())
-}
-
-#[cfg(not(windows))]
-fn spawn_detached(exe: &Path) -> anyhow::Result<()> {
-    std::process::Command::new(exe).spawn().with_context(|| format!("could not start {}", exe.display()))?;
     Ok(())
 }
 
