@@ -22,7 +22,16 @@ No AI yet: Gemini arrives in Phase 1.
   - **GNU** (`stable-x86_64-pc-windows-gnu` + MinGW-w64 on `PATH`), used on the dev machine, or
   - **MSVC** (`stable-x86_64-pc-windows-msvc` + Visual Studio Build Tools "Desktop development with C++"), used in CI.
 
-## Run
+## Install (use it day to day)
+
+Double-click **`gerar-app-halo.cmd`**. It builds the release, installs Halo to
+`%LOCALAPPDATA%\Programs\Halo\`, creates a **Halo** shortcut on the Desktop and in the Start menu, and
+starts it. Run it again after pulling new code to update.
+
+Opening the **Halo** shortcut starts Halo if needed and shows its status. Halo itself lives in the system
+tray (cyan ring): right-click it for logs, config, "Start with Windows" and Quit.
+
+## Run from source
 
 ```powershell
 cargo build --workspace

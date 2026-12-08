@@ -11,16 +11,18 @@ use halo_core::Paths;
 const CLIENT_NAME: &str = "halo-cli";
 const LOG_FILE_PREFIX: &str = "halo-daemon";
 
-/// Talk to the Halo daemon.
+/// Talk to the Halo daemon. With no command, starts Halo (if needed) and shows its status.
 #[derive(Parser)]
 #[command(name = "halo", version)]
 struct Cli {
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
 enum Command {
+    /// Start Halo if needed and show its status (what double-clicking halo.exe does).
+    Open,
     /// Start the daemon in the background.
     Start,
     /// Stop the daemon.
@@ -52,18 +54,50 @@ enum Command {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
-    match run(cli.command).await {
+    // Double-clicked in Explorer (or a shortcut): the console window is ours alone and would
+    // vanish the moment we exit, so keep it open until the user has read it.
+    let own_window = owns_console_window();
+    let code = match run(cli.command.unwrap_or(Command::Open)).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e:#}");
             ExitCode::FAILURE
         }
+    };
+    if own_window {
+        print!("\nPress Enter to close this window.");
+        let _ = std::io::stdout().flush();
+        let _ = std::io::stdin().read_line(&mut String::new());
     }
+    code
+}
+
+/// True when Windows opened a console window just for us (double-click, shortcut): no other
+/// process shares the console, and both stdin and stdout are that console. Scripts and tools that
+/// pipe our output never match, so they are never left waiting for Enter.
+#[cfg(windows)]
+fn owns_console_window() -> bool {
+    use std::io::IsTerminal;
+    use windows_sys::Win32::System::Console::GetConsoleProcessList;
+
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        return false;
+    }
+    let mut ids = [0u32; 2];
+    // SAFETY: the buffer is valid for `ids.len()` process ids.
+    let count = unsafe { GetConsoleProcessList(ids.as_mut_ptr(), ids.len() as u32) };
+    count == 1
+}
+
+#[cfg(not(windows))]
+fn owns_console_window() -> bool {
+    false
 }
 
 async fn run(command: Command) -> anyhow::Result<()> {
     let paths = Paths::resolve()?;
     match command {
+        Command::Open => open(&paths).await,
         Command::Start => start(&paths).await,
         Command::Stop => stop(&paths).await,
         Command::Ping { count } => ping(&paths, count).await,
@@ -73,11 +107,11 @@ async fn run(command: Command) -> anyhow::Result<()> {
     }
 }
 
-async fn start(paths: &Paths) -> anyhow::Result<()> {
+/// Connects to the daemon, starting it first if it is not running.
+/// Returns the client and whether this call had to start it.
+async fn ensure_running(paths: &Paths) -> anyhow::Result<(Client, bool)> {
     if let Ok(client) = Client::connect_discovered(paths, CLIENT_NAME).await {
-        let info = client.info().await?;
-        println!("Halo is already running (pid {}).", info.pid);
-        return Ok(());
+        return Ok((client, false));
     }
 
     let exe = std::env::current_exe()?.with_file_name(if cfg!(windows) { "halo-daemon.exe" } else { "halo-daemon" });
@@ -90,27 +124,93 @@ async fn start(paths: &Paths) -> anyhow::Result<()> {
     while started.elapsed() < Duration::from_secs(10) {
         tokio::time::sleep(Duration::from_millis(100)).await;
         if let Ok(client) = Client::connect_discovered(paths, CLIENT_NAME).await {
-            let info = client.info().await?;
-            let port = read_gateway_info(paths)?.port;
-            println!("Halo started (pid {}, gateway port {port}).", info.pid);
-            return Ok(());
+            return Ok((client, true));
         }
     }
     bail!("the daemon did not come up within 10 s; see `halo logs`")
 }
 
+async fn start(paths: &Paths) -> anyhow::Result<()> {
+    let (client, started) = ensure_running(paths).await?;
+    let info = client.info().await?;
+    if started {
+        let port = read_gateway_info(paths)?.port;
+        println!("Halo started (pid {}, gateway port {port}).", info.pid);
+    } else {
+        println!("Halo is already running (pid {}).", info.pid);
+    }
+    Ok(())
+}
+
+async fn open(paths: &Paths) -> anyhow::Result<()> {
+    println!("Halo {}", halo_core::VERSION);
+    println!();
+    let (client, started) = ensure_running(paths).await?;
+    let info = client.info().await?;
+    let config = client.config().await?;
+    let sent = Instant::now();
+    client.ping().await?;
+    let rtt = ms(sent.elapsed());
+
+    if started {
+        println!("  [ok] Halo started.");
+    } else {
+        println!("  [ok] Halo is running (up {}).", uptime(info.uptime_ms));
+    }
+    println!("  [ok] Gateway answers in {rtt:.2} ms.");
+    println!("  [..] AI: Gemini ({}) arrives in Phase 1.", config["gemini"]["model"].as_str().unwrap_or("?"));
+    println!();
+    println!("Halo lives in the system tray (the cyan ring near the clock).");
+    println!("Right-click it for logs, settings, \"Start with Windows\" and Quit.");
+    println!();
+    println!("From a terminal: halo info | halo events | halo logs -f | halo stop");
+    Ok(())
+}
+
+/// Starts the daemon fully detached: no console, its own process group, and **no inherited
+/// handles**. `std::process::Command` always lets the child inherit every inheritable handle of
+/// this process; when we run inside a script those include the script's output pipes, and a
+/// long-lived daemon holding them makes the script wait forever. So this calls `CreateProcessW`
+/// directly with `bInheritHandles = FALSE`. Environment variables (e.g. `HALO_HOME`) still pass.
 #[cfg(windows)]
 fn spawn_detached(exe: &Path) -> anyhow::Result<()> {
-    use std::os::windows::process::CommandExt;
-    const DETACHED_PROCESS: u32 = 0x0000_0008;
-    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-    std::process::Command::new(exe)
-        .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .with_context(|| format!("could not start {}", exe.display()))?;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        CREATE_NEW_PROCESS_GROUP, CreateProcessW, DETACHED_PROCESS, PROCESS_INFORMATION, STARTUPINFOW,
+    };
+
+    let application: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
+    // CreateProcessW may write to the command line buffer, so it must be our own mutable copy.
+    let mut command_line: Vec<u16> = Vec::new();
+    command_line.push(u16::from(b'"'));
+    command_line.extend(exe.as_os_str().encode_wide());
+    command_line.extend([u16::from(b'"'), 0]);
+
+    // SAFETY: zeroed STARTUPINFOW / PROCESS_INFORMATION are valid initial values; every pointer
+    // passed is either null or points to a live, NUL-terminated buffer owned by this function.
+    unsafe {
+        let mut startup: STARTUPINFOW = std::mem::zeroed();
+        startup.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+        let mut process: PROCESS_INFORMATION = std::mem::zeroed();
+        let ok = CreateProcessW(
+            application.as_ptr(),
+            command_line.as_mut_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
+            std::ptr::null(),
+            std::ptr::null(),
+            &startup,
+            &mut process,
+        );
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error()).with_context(|| format!("could not start {}", exe.display()));
+        }
+        CloseHandle(process.hProcess);
+        CloseHandle(process.hThread);
+    }
     Ok(())
 }
 
