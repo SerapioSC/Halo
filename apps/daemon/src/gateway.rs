@@ -1,0 +1,327 @@
+//! The gateway: JSON-RPC 2.0 over a WebSocket on 127.0.0.1, protected by a per-run token.
+//!
+//! Security model: only local processes can reach the port; they also need the token from
+//! `run\gateway.json`, which lives in the user's profile. Browser pages could still try to reach
+//! localhost, so any request carrying an `Origin` header that is not Halo's own HUD is refused.
+
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::Router;
+use axum::extract::State;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response as HttpResponse};
+use axum::routing::get;
+use futures_util::stream::SplitStream;
+use futures_util::{SinkExt, StreamExt};
+use halo_core::{ConfigStore, Paths};
+use halo_protocol::methods::{self, AuthParams, AuthResult, DaemonInfo, OkResult, PingResult, SubscribeResult};
+use halo_protocol::rpc::codes;
+use halo_protocol::{Event, Notification, PROTOCOL_VERSION, Request, Response, RpcError, WS_PATH};
+use serde_json::Value;
+use tokio::net::TcpListener;
+use tokio::sync::{broadcast, mpsc};
+use tokio::task::JoinHandle;
+
+use crate::events::{EventBus, now_ms};
+use crate::shutdown::Shutdown;
+
+/// Largest message a client may send.
+const MAX_MESSAGE_BYTES: usize = 1 << 20;
+/// Time sessions get to flush their last messages (e.g. `shutting_down`) before closing.
+const CLOSE_GRACE: Duration = Duration::from_millis(150);
+
+/// Origins allowed to open a WebSocket: the Tauri HUD (Phase 2). Clients without an `Origin`
+/// header (CLI, voice, tests) are not browsers and are allowed.
+const ALLOWED_ORIGINS: [&str; 3] = ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"];
+
+#[derive(Clone)]
+pub struct GatewayState(Arc<Inner>);
+
+struct Inner {
+    token: String,
+    paths: Paths,
+    config: Mutex<ConfigStore>,
+    events: EventBus,
+    shutdown: Shutdown,
+    started: Instant,
+    next_client_id: AtomicU64,
+    clients: AtomicUsize,
+}
+
+impl GatewayState {
+    pub fn new(token: String, paths: Paths, config: ConfigStore, events: EventBus, shutdown: Shutdown) -> Self {
+        Self(Arc::new(Inner {
+            token,
+            paths,
+            config: Mutex::new(config),
+            events,
+            shutdown,
+            started: Instant::now(),
+            next_client_id: AtomicU64::new(1),
+            clients: AtomicUsize::new(0),
+        }))
+    }
+
+    fn uptime_ms(&self) -> u64 {
+        self.0.started.elapsed().as_millis() as u64
+    }
+
+    /// Waits until every authenticated session has closed, or `limit` passes. Returns how many are
+    /// still open. Only used during shutdown.
+    pub async fn wait_for_sessions(&self, limit: Duration) -> usize {
+        let deadline = Instant::now() + limit;
+        loop {
+            let open = self.0.clients.load(Ordering::SeqCst);
+            if open == 0 || Instant::now() >= deadline {
+                return open;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+}
+
+/// A fresh 256-bit token, hex encoded.
+pub fn new_token() -> anyhow::Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("no secure random source: {e}"))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+pub async fn serve(listener: TcpListener, state: GatewayState) {
+    let shutdown = state.0.shutdown.clone();
+    let app = Router::new().route(WS_PATH, get(upgrade)).with_state(state);
+    let result = axum::serve(listener, app).with_graceful_shutdown(async move { shutdown.wait().await }).await;
+    if let Err(e) = result {
+        tracing::error!("gateway stopped with an error: {e}");
+    }
+}
+
+async fn upgrade(State(state): State<GatewayState>, headers: HeaderMap, ws: WebSocketUpgrade) -> HttpResponse {
+    if let Some(origin) = headers.get(header::ORIGIN)
+        && !origin_allowed(origin)
+    {
+        tracing::warn!(?origin, "refused a WebSocket from a foreign origin");
+        return (StatusCode::FORBIDDEN, "origin not allowed").into_response();
+    }
+    ws.max_message_size(MAX_MESSAGE_BYTES).on_upgrade(move |socket| session(socket, state))
+}
+
+fn origin_allowed(origin: &HeaderValue) -> bool {
+    origin.to_str().is_ok_and(|o| ALLOWED_ORIGINS.contains(&o))
+}
+
+async fn session(socket: WebSocket, state: GatewayState) {
+    let (mut sink, mut stream) = socket.split();
+    let (out, mut out_rx) = mpsc::unbounded_channel::<String>();
+    let writer = tokio::spawn(async move {
+        while let Some(text) = out_rx.recv().await {
+            if sink.send(Message::Text(text.into())).await.is_err() {
+                break;
+            }
+        }
+        let _ = sink.send(Message::Close(None)).await;
+    });
+
+    let first = tokio::time::timeout(Duration::from_secs(methods::AUTH_TIMEOUT_SECS), next_text(&mut stream)).await;
+    let client = match first {
+        Ok(Some(text)) => match authenticate(&state, &text) {
+            Ok((reply, client)) => {
+                let _ = out.send(reply);
+                client
+            }
+            Err(reply) => {
+                let _ = out.send(reply);
+                drop(out);
+                let _ = writer.await;
+                return;
+            }
+        },
+        // Closed, or silent for too long.
+        _ => {
+            drop(out);
+            let _ = writer.await;
+            return;
+        }
+    };
+
+    state.0.clients.fetch_add(1, Ordering::SeqCst);
+    tracing::info!(client_id = client.id, client = %client.name, "client connected");
+    state.0.events.emit(Event::ClientConnected { client_id: client.id, client: client.name.clone() });
+
+    let mut forwarder: Option<JoinHandle<()>> = None;
+    let shutdown = state.0.shutdown.clone();
+    loop {
+        tokio::select! {
+            message = next_text(&mut stream) => match message {
+                Some(text) => {
+                    let reply = handle(&state, &text, &out, &mut forwarder);
+                    let _ = out.send(reply);
+                }
+                None => break,
+            },
+            () = shutdown.wait() => {
+                tokio::time::sleep(CLOSE_GRACE).await;
+                break;
+            }
+        }
+    }
+
+    if let Some(task) = forwarder {
+        task.abort();
+        let _ = task.await;
+    }
+    drop(out);
+    let _ = writer.await;
+
+    state.0.clients.fetch_sub(1, Ordering::SeqCst);
+    tracing::info!(client_id = client.id, client = %client.name, "client disconnected");
+    state.0.events.emit(Event::ClientDisconnected { client_id: client.id, client: client.name });
+}
+
+struct ClientInfo {
+    id: u64,
+    name: String,
+}
+
+/// Next text frame; `None` when the client closed or the connection broke.
+async fn next_text(stream: &mut SplitStream<WebSocket>) -> Option<String> {
+    while let Some(message) = stream.next().await {
+        match message {
+            Ok(Message::Text(text)) => return Some(text.to_string()),
+            Ok(Message::Close(_)) | Err(_) => return None,
+            Ok(_) => continue,
+        }
+    }
+    None
+}
+
+fn authenticate(state: &GatewayState, text: &str) -> Result<(String, ClientInfo), String> {
+    let request: Request = serde_json::from_str(text)
+        .map_err(|e| reply(Value::Null, Err(RpcError::new(codes::PARSE_ERROR, e.to_string()))))?;
+    let id = request.id.clone();
+
+    if request.method != methods::AUTH {
+        return Err(reply(id, Err(RpcError::new(codes::UNAUTHORIZED, "authenticate first (method \"auth\")"))));
+    }
+    let params: AuthParams = serde_json::from_value(request.params)
+        .map_err(|e| reply(id.clone(), Err(RpcError::new(codes::INVALID_PARAMS, e.to_string()))))?;
+    if !constant_time_eq(params.token.as_bytes(), state.0.token.as_bytes()) {
+        tracing::warn!(client = %params.client, "refused a client with a wrong token");
+        return Err(reply(id, Err(RpcError::new(codes::UNAUTHORIZED, "wrong token"))));
+    }
+
+    let client = ClientInfo { id: state.0.next_client_id.fetch_add(1, Ordering::SeqCst), name: params.client };
+    let result =
+        AuthResult { client_id: client.id, daemon_version: halo_core::VERSION.to_string(), protocol: PROTOCOL_VERSION };
+    Ok((reply(id, to_value(result)), client))
+}
+
+fn handle(
+    state: &GatewayState,
+    text: &str,
+    out: &mpsc::UnboundedSender<String>,
+    forwarder: &mut Option<JoinHandle<()>>,
+) -> String {
+    let request: Request = match serde_json::from_str(text) {
+        Ok(request) => request,
+        Err(e) => return reply(Value::Null, Err(RpcError::new(codes::PARSE_ERROR, e.to_string()))),
+    };
+
+    let result = match request.method.as_str() {
+        methods::PING => to_value(PingResult { server_time_ms: now_ms(), uptime_ms: state.uptime_ms() }),
+        methods::DAEMON_INFO => to_value(DaemonInfo {
+            version: halo_core::VERSION.to_string(),
+            protocol: PROTOCOL_VERSION,
+            pid: std::process::id(),
+            uptime_ms: state.uptime_ms(),
+            clients: state.0.clients.load(Ordering::SeqCst),
+            config_file: state.0.paths.config_file(),
+            log_dir: state.0.paths.log_dir(),
+            data_dir: state.0.paths.data_dir().to_path_buf(),
+        }),
+        methods::CONFIG_GET => {
+            let config = state.0.config.lock().expect("config lock").get().clone();
+            to_value(config)
+        }
+        methods::EVENTS_SUBSCRIBE => {
+            let (last_seq, rx) = state.0.events.subscribe();
+            if forwarder.is_none() {
+                *forwarder = Some(tokio::spawn(forward_events(rx, out.clone())));
+            }
+            to_value(SubscribeResult { last_seq })
+        }
+        methods::DAEMON_SHUTDOWN => {
+            tracing::info!("shutdown requested by a client");
+            state.0.shutdown.trigger();
+            to_value(OkResult { ok: true })
+        }
+        methods::AUTH => Err(RpcError::new(codes::INVALID_REQUEST, "already authenticated")),
+        other => Err(RpcError::new(codes::METHOD_NOT_FOUND, format!("unknown method {other:?}"))),
+    };
+    reply(request.id, result)
+}
+
+async fn forward_events(mut rx: broadcast::Receiver<halo_protocol::EventEnvelope>, out: mpsc::UnboundedSender<String>) {
+    loop {
+        match rx.recv().await {
+            Ok(envelope) => {
+                let Ok(params) = serde_json::to_value(envelope) else { continue };
+                let notification = Notification::new(methods::EVENT_NOTIFICATION, params);
+                let Ok(text) = serde_json::to_string(&notification) else { continue };
+                if out.send(text).is_err() {
+                    break;
+                }
+            }
+            Err(broadcast::error::RecvError::Lagged(missed)) => {
+                tracing::warn!(missed, "a slow client missed events");
+            }
+            Err(broadcast::error::RecvError::Closed) => break,
+        }
+    }
+}
+
+fn to_value(value: impl serde::Serialize) -> Result<Value, RpcError> {
+    serde_json::to_value(value).map_err(|e| RpcError::new(codes::INTERNAL_ERROR, e.to_string()))
+}
+
+fn reply(id: Value, result: Result<Value, RpcError>) -> String {
+    let response = match result {
+        Ok(value) => Response::ok(id, value),
+        Err(error) => Response::err(id, error),
+    };
+    serde_json::to_string(&response).expect("a response always serializes")
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tokens_are_long_and_unique() {
+        let a = new_token().unwrap();
+        let b = new_token().unwrap();
+        assert_eq!(a.len(), 64);
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn only_halo_origins_are_allowed() {
+        assert!(origin_allowed(&HeaderValue::from_static("http://tauri.localhost")));
+        assert!(!origin_allowed(&HeaderValue::from_static("https://evil.example")));
+        assert!(!origin_allowed(&HeaderValue::from_static("http://localhost:3000")));
+    }
+
+    #[test]
+    fn constant_time_eq_works() {
+        assert!(constant_time_eq(b"abc", b"abc"));
+        assert!(!constant_time_eq(b"abc", b"abd"));
+        assert!(!constant_time_eq(b"abc", b"ab"));
+    }
+}

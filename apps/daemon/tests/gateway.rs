@@ -1,0 +1,131 @@
+//! End-to-end tests: a real gateway on a random port, real WebSocket clients.
+
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use halo_client::{Client, ClientError, read_gateway_info};
+use halo_core::{ConfigStore, Paths};
+use halo_daemon::{Daemon, Shutdown};
+use halo_protocol::rpc::codes;
+use halo_protocol::{Event, ServerMessage};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::{self, Message};
+
+struct TestDaemon {
+    _dir: tempfile::TempDir,
+    paths: Paths,
+    daemon: Daemon,
+    shutdown: Shutdown,
+}
+
+async fn start() -> TestDaemon {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::under(dir.path());
+    paths.ensure().unwrap();
+    let (config, _) = ConfigStore::open(paths.config_file()).unwrap();
+    let shutdown = Shutdown::new();
+    let daemon = halo_daemon::start(paths.clone(), config, shutdown.clone()).await.unwrap();
+    TestDaemon { _dir: dir, paths, daemon, shutdown }
+}
+
+#[tokio::test]
+async fn ping_info_and_config() {
+    let t = start().await;
+    let client = Client::connect_discovered(&t.paths, "test").await.unwrap();
+    assert_eq!(client.auth().protocol, halo_protocol::PROTOCOL_VERSION);
+
+    client.ping().await.unwrap();
+    let info = client.info().await.unwrap();
+    assert_eq!(info.pid, std::process::id());
+    assert_eq!(info.clients, 1);
+    assert_eq!(info.config_file, t.paths.config_file());
+
+    let config = client.config().await.unwrap();
+    assert_eq!(config["gemini"]["model"], "gemini-3.8-flash");
+    assert_eq!(read_gateway_info(&t.paths).unwrap().port, t.daemon.port());
+}
+
+#[tokio::test]
+async fn wrong_token_is_rejected() {
+    let t = start().await;
+    let mut info = read_gateway_info(&t.paths).unwrap();
+    info.token = "0".repeat(64);
+    match Client::connect(&info, "intruder").await {
+        Err(ClientError::Rpc(e)) => assert_eq!(e.code, codes::UNAUTHORIZED),
+        Err(other) => panic!("expected an RPC error, got {other}"),
+        Ok(_) => panic!("a wrong token was accepted"),
+    }
+}
+
+#[tokio::test]
+async fn calls_before_auth_are_refused() {
+    let t = start().await;
+    let info = read_gateway_info(&t.paths).unwrap();
+    let (mut ws, _) = tokio_tungstenite::connect_async(info.ws_url()).await.unwrap();
+    ws.send(Message::text(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#)).await.unwrap();
+
+    let Some(Ok(Message::Text(text))) = ws.next().await else { panic!("no reply") };
+    let ServerMessage::Response(response) = serde_json::from_str(text.as_str()).unwrap() else {
+        panic!("expected a response")
+    };
+    assert_eq!(response.into_result().unwrap_err().code, codes::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn foreign_origin_is_forbidden() {
+    let t = start().await;
+    let info = read_gateway_info(&t.paths).unwrap();
+    let mut request = info.ws_url().into_client_request().unwrap();
+    request.headers_mut().insert("Origin", "https://evil.example".parse().unwrap());
+
+    match tokio_tungstenite::connect_async(request).await {
+        Err(tungstenite::Error::Http(response)) => assert_eq!(response.status(), 403),
+        Err(other) => panic!("expected HTTP 403, got {other}"),
+        Ok(_) => panic!("a foreign origin was accepted"),
+    }
+}
+
+#[tokio::test]
+async fn subscribers_see_other_clients_come_and_go() {
+    let t = start().await;
+    let watcher = Client::connect_discovered(&t.paths, "watcher").await.unwrap();
+    let (_, mut events) = watcher.subscribe().await.unwrap();
+
+    let other = Client::connect_discovered(&t.paths, "second").await.unwrap();
+    let id = other.auth().client_id;
+    let connected = next_event(&mut events).await;
+    assert_eq!(connected, Event::ClientConnected { client_id: id, client: "second".into() });
+
+    drop(other);
+    let disconnected = next_event(&mut events).await;
+    assert_eq!(disconnected, Event::ClientDisconnected { client_id: id, client: "second".into() });
+}
+
+#[tokio::test]
+async fn shutdown_over_rpc_stops_the_daemon_and_cleans_up() {
+    let t = start().await;
+    let client = Client::connect_discovered(&t.paths, "test").await.unwrap();
+    let (_, mut events) = client.subscribe().await.unwrap();
+
+    assert!(client.shutdown().await.unwrap().ok);
+    assert_eq!(next_event(&mut events).await, Event::ShuttingDown);
+    assert!(t.shutdown.is_triggered());
+
+    let mut watcher_events = events;
+    tokio::time::timeout(Duration::from_secs(5), t.daemon.stopped()).await.expect("daemon stopped");
+    // `stopped` waited for the session to close, so the connection is gone by now.
+    let closed =
+        tokio::time::timeout(Duration::from_millis(500), async { while watcher_events.recv().await.is_some() {} })
+            .await;
+    assert!(closed.is_ok(), "the client connection should be closed after stopped()");
+    assert!(!t.paths.gateway_file().exists(), "gateway.json should be removed");
+    assert!(matches!(Client::connect_discovered(&t.paths, "late").await, Err(ClientError::NotRunning)));
+}
+
+async fn next_event(events: &mut tokio::sync::mpsc::UnboundedReceiver<halo_protocol::EventEnvelope>) -> Event {
+    tokio::time::timeout(Duration::from_secs(3), events.recv())
+        .await
+        .expect("event within 3 s")
+        .expect("event channel open")
+        .event
+}

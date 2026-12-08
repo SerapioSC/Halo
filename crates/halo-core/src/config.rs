@@ -1,0 +1,249 @@
+//! The user's settings: one TOML file, loaded once, sanitized, saved atomically.
+//!
+//! The config never crashes Halo: a missing file is created with defaults, missing keys get their
+//! defaults, invalid values are replaced (and reported), and a file that does not parse is backed up
+//! next to the original and replaced by defaults.
+
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use crate::fs::atomic_write;
+use crate::{Error, Result};
+
+pub const LOG_LEVELS: [&str; 5] = ["trace", "debug", "info", "warn", "error"];
+pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.8-flash";
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub general: General,
+    pub gateway: Gateway,
+    pub gemini: Gemini,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct General {
+    /// One of [`LOG_LEVELS`]. The `HALO_LOG` environment variable overrides it.
+    pub log_level: String,
+}
+
+impl Default for General {
+    fn default() -> Self {
+        Self { log_level: "info".into() }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Gateway {
+    /// Local port for clients (HUD, CLI, voice). `0` lets Windows pick a free one; clients find it
+    /// in `run\gateway.json` either way.
+    pub port: u16,
+}
+
+/// Halo uses Google Gemini only (see docs/IMPLEMENTATION_PLAN.md §6). The API key is not stored
+/// here: it lives in Windows Credential Manager.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Gemini {
+    /// The one model every request uses. Changed by hand; Halo never switches models on its own.
+    pub model: String,
+}
+
+impl Default for Gemini {
+    fn default() -> Self {
+        Self { model: DEFAULT_GEMINI_MODEL.into() }
+    }
+}
+
+impl Config {
+    /// Replaces invalid values with defaults and describes each fix.
+    pub fn sanitize(&mut self) -> Vec<String> {
+        let mut fixes = Vec::new();
+
+        let level = self.general.log_level.trim().to_ascii_lowercase();
+        if LOG_LEVELS.contains(&level.as_str()) {
+            self.general.log_level = level;
+        } else {
+            fixes.push(format!(
+                "general.log_level {:?} is not one of {LOG_LEVELS:?}; using \"info\"",
+                self.general.log_level
+            ));
+            self.general.log_level = General::default().log_level;
+        }
+
+        let model = self.gemini.model.trim();
+        if model.is_empty() {
+            fixes.push(format!("gemini.model is empty; using {DEFAULT_GEMINI_MODEL:?}"));
+            self.gemini.model = DEFAULT_GEMINI_MODEL.into();
+        } else if model.len() != self.gemini.model.len() {
+            self.gemini.model = model.to_string();
+        }
+
+        fixes
+    }
+}
+
+/// What happened while loading the config, for the log.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct LoadReport {
+    /// The file did not exist and was created with defaults.
+    pub created: bool,
+    /// The file did not parse; it was moved here and replaced by defaults.
+    pub backed_up_to: Option<PathBuf>,
+    /// Values that were invalid and replaced.
+    pub fixes: Vec<String>,
+}
+
+/// Owns the config file. Load once with [`ConfigStore::open`], change with [`ConfigStore::update`].
+#[derive(Debug)]
+pub struct ConfigStore {
+    path: PathBuf,
+    config: Config,
+}
+
+impl ConfigStore {
+    pub fn open(path: impl Into<PathBuf>) -> Result<(Self, LoadReport)> {
+        let path = path.into();
+        let mut report = LoadReport::default();
+
+        let mut config = match std::fs::read_to_string(&path) {
+            Ok(text) => match toml::from_str::<Config>(&text) {
+                Ok(config) => config,
+                Err(_) => {
+                    report.backed_up_to = Some(back_up_corrupt(&path)?);
+                    Config::default()
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                report.created = true;
+                Config::default()
+            }
+            Err(e) => return Err(Error::io("reading", path, e)),
+        };
+
+        report.fixes = config.sanitize();
+        let store = Self { path, config };
+        if report.created || report.backed_up_to.is_some() || !report.fixes.is_empty() {
+            store.save()?;
+        }
+        Ok((store, report))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn get(&self) -> &Config {
+        &self.config
+    }
+
+    /// Applies `change`, sanitizes and saves. Returns the fixes sanitizing had to make.
+    pub fn update(&mut self, change: impl FnOnce(&mut Config)) -> Result<Vec<String>> {
+        let mut next = self.config.clone();
+        change(&mut next);
+        let fixes = next.sanitize();
+        self.config = next;
+        self.save()?;
+        Ok(fixes)
+    }
+
+    pub fn save(&self) -> Result<()> {
+        let text = toml::to_string_pretty(&self.config)?;
+        atomic_write(&self.path, text.as_bytes())
+    }
+}
+
+fn back_up_corrupt(path: &Path) -> Result<PathBuf> {
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".corrupt-{stamp}"));
+    let backup = path.with_file_name(name);
+    std::fs::rename(path, &backup).map_err(|e| Error::io("backing up", path, e))?;
+    Ok(backup)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_config() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        (dir, path)
+    }
+
+    #[test]
+    fn missing_file_is_created_with_defaults() {
+        let (_dir, path) = temp_config();
+        let (store, report) = ConfigStore::open(&path).unwrap();
+        assert!(report.created);
+        assert_eq!(store.get(), &Config::default());
+        assert_eq!(store.get().gemini.model, "gemini-3.8-flash");
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn saved_values_survive_a_reload() {
+        let (_dir, path) = temp_config();
+        let (mut store, _) = ConfigStore::open(&path).unwrap();
+        store
+            .update(|c| {
+                c.gateway.port = 47_610;
+                c.general.log_level = "debug".into();
+            })
+            .unwrap();
+
+        let (reloaded, report) = ConfigStore::open(&path).unwrap();
+        assert_eq!(report, LoadReport::default());
+        assert_eq!(reloaded.get().gateway.port, 47_610);
+        assert_eq!(reloaded.get().general.log_level, "debug");
+    }
+
+    #[test]
+    fn missing_keys_get_defaults() {
+        let (_dir, path) = temp_config();
+        std::fs::write(&path, "[gateway]\nport = 5000\n").unwrap();
+        let (store, report) = ConfigStore::open(&path).unwrap();
+        assert!(!report.created);
+        assert_eq!(store.get().gateway.port, 5000);
+        assert_eq!(store.get().general.log_level, "info");
+        assert_eq!(store.get().gemini.model, DEFAULT_GEMINI_MODEL);
+    }
+
+    #[test]
+    fn corrupt_file_is_backed_up_and_replaced() {
+        let (dir, path) = temp_config();
+        std::fs::write(&path, "this is = = not toml [").unwrap();
+
+        let (store, report) = ConfigStore::open(&path).unwrap();
+        let backup = report.backed_up_to.expect("backup path");
+        assert!(backup.starts_with(dir.path()));
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), "this is = = not toml [");
+        assert_eq!(store.get(), &Config::default());
+        // The replacement on disk parses again.
+        assert!(toml::from_str::<Config>(&std::fs::read_to_string(&path).unwrap()).is_ok());
+    }
+
+    #[test]
+    fn invalid_values_are_fixed_and_reported() {
+        let (_dir, path) = temp_config();
+        std::fs::write(&path, "[general]\nlog_level = \"LOUD\"\n[gemini]\nmodel = \"  \"\n").unwrap();
+
+        let (store, report) = ConfigStore::open(&path).unwrap();
+        assert_eq!(report.fixes.len(), 2, "{:?}", report.fixes);
+        assert_eq!(store.get().general.log_level, "info");
+        assert_eq!(store.get().gemini.model, DEFAULT_GEMINI_MODEL);
+    }
+
+    #[test]
+    fn log_level_is_normalized() {
+        let mut c = Config::default();
+        c.general.log_level = " WARN ".into();
+        assert!(c.sanitize().is_empty());
+        assert_eq!(c.general.log_level, "warn");
+    }
+}

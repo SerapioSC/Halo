@@ -1,0 +1,20 @@
+[package]
+name = "halo-client"
+description = "Async client for the Halo daemon gateway, shared by the CLI, the HUD and tests."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures-util.workspace = true
+halo-core.workspace = true
+halo-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+
+[lints]
+workspace = true
