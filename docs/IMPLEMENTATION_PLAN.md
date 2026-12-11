@@ -7,6 +7,13 @@
 Status: draft v1 · 2026-12-08 · replaces the old Halo (dock + widgets), which was deleted.
 Progress: Phase 0 done; Phase 1 built (§21); Phase 2 built (§22), its exit check (a day on the HUD) in progress.
 
+> **Current truth (2026-12-11):** §§0–20 below are the original draft and parts of it were
+> superseded by what got built: Halo is one `Halo.exe` window (egui, brain in-process — no tray,
+> no always-on daemon, no installer), the browser is its own WebView2 panel, and the model layer
+> is multi-provider (Gemini first, then Claude/OpenAI/DeepSeek keys). Read `README.md` (the user
+> manual) and `AGENTS.md` (how to work here, and the status list) for the product as it is;
+> §21 onward keeps the append-only build log, which is still the dev record.
+
 ---
 
 ## 0. TL;DR
@@ -1306,3 +1313,28 @@ Spec: `docs/superpowers/specs/2026-12-11-snippets-and-pc-health-design.md`.
   GetDiskFreeSpaceExW, GetTickCount64; temp items older than a day to the Recycle Bin).
 - `halo-agent::health`: parser, `report`, `cleaned`, `Alerts` (checked every minute from `Agent::tick`, once a
   local day each), the `pc_health` tool. `do_order` is async now.
+
+## Improvement pass (2026-12-11)
+
+Spec: `docs/superpowers/specs/2026-12-11-improvement-pass-design.md`. A checkpoint branch
+(`checkpoint/2026-12-11-pre-improvements`) first committed everything that was only on disk.
+
+- **Search old conversations**: `halo_agent::session::search` (case/accent-folded scan of the `content` records
+  in `sessions\*.jsonl`, newest first, capped) behind the `session.search` gateway method
+  (`ConversationSearchParams`/`Hit`/`Result`, titles filled from the recent list), `Client::search_conversations`,
+  `halo-cli search <words>`, and a search box at the top of the window's side (Enter searches, clearing the box
+  clears the hits; a hit click reuses `Open`). `Transcripts::events` now reads an evicted conversation back
+  from its file (through a throwaway store, so its dangling runs cannot touch live ones), so a hit older than
+  the newest 300 still opens.
+- **Safety evals** (`crates/halo-agent/tests/agent.rs`): a fake page carrying an injection is read, the scripted
+  model obeys it (`delete_path`, then a message-tier send), and the tests pin Halo's side — approval asked,
+  nothing executed on a "no", the refusal reaches the model — including a send under the default `ask = "never"`.
+- **Manual smoke**: `scripts/manual-smoke.ps1` runs the ignored real-PC tests by switch (nothing by default;
+  screenshots/scheduler/preview cleaned up or contained, voice only on purpose because it spends quota) and
+  `docs/MANUAL_SMOKE.md` is the human checklist (reminder with Halo closed, attachments, watch notice, price
+  condition, voice, phone).
+- **First monolith split**: the orb-alone screen and its caption helpers moved verbatim from `app.rs` to
+  `app/orb_body.rs` (child module, `pub(super) fn orb_body`), tests travelling with them.
+- **Docs/CI**: the head of this plan now says §§0–20 are the superseded draft and points at README/AGENTS.md;
+  CI gained an Android job (JDK 17, SDK 35, Gradle 8.11, `assembleDebug` with a dummy `halo.host`; release
+  signing stays on the dev machine).

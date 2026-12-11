@@ -33,3 +33,36 @@ jobs:
 
       - name: Release build
         run: cargo build --workspace --release
+
+  android:
+    name: Android APK (debug build, Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11"
+
+      # The build reads halo.host from local.properties (see apps/android/app/build.gradle.kts);
+      # CI only needs a value that builds, not a real PC address. Release signing stays local:
+      # the keystore and its password never leave the dev machine.
+      - name: Write local.properties
+        run: |
+          $sdk = $env:ANDROID_SDK_ROOT -replace '\\', '/'
+          "sdk.dir=$sdk" | Out-File -Encoding ascii apps/android/local.properties
+          "halo.host=ci.invalid" | Out-File -Encoding ascii -Append apps/android/local.properties
+
+      - name: Assemble debug APK
+        working-directory: apps/android
+        run: gradle assembleDebug --no-daemon
