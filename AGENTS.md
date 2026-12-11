@@ -143,7 +143,8 @@ there. Tests use a scratch copy, never the real vault.
    `docs/superpowers/plans/` when it has several steps.
 3. Implement it with tests, run fmt, clippy and the tests, then do a release build and install it.
 4. Add a section to `README.md` (for the user) and an entry to `docs/IMPLEMENTATION_PLAN.md` (for developers).
-5. Tell the user, in pt-BR, what works, what was not tested for real, and that nothing was committed.
+5. Tell the user, in pt-BR, what works, what was not tested for real, and what was committed (nothing,
+   unless the user asked for commits).
 
 ## Status (2026-12-11)
 
@@ -155,11 +156,15 @@ Done and installed:
 - the "Bom dia" morning brief (weather from Open-Meteo);
 - watching downloads, folders, programs and sites.
 - text snippets (`Atalhos.md`) and PC health (report, cleaning temporary files, disk and memory alerts).
+- search across old conversations (sidebar box + `halo-cli search`, accent/case-insensitive, no model);
+- the 2026-12-11 improvement pass: a Git checkpoint of everything that was only on disk, offline safety evals
+  for injected content, the manual smoke script and checklist (`scripts/manual-smoke.ps1`,
+  `docs/MANUAL_SMOKE.md`), the orb screen split out of `app.rs` (`app/orb_body.rs`), and an Android
+  debug-build job in CI. Everything is on `main` (and pushed) as of 2026-12-11.
 
 Agreed and not started yet:
 
-1. Search across old conversations.
-2. A floating mini-orb.
+1. A floating mini-orb (spec drafted 2026-12-11 in `docs/superpowers/specs/`, awaiting the user's approval).
 
 Never tested with the real model or by voice, because the quota is small:
 
