@@ -164,10 +164,10 @@ fn bare_name(said: &str) -> String {
 pub fn parse(text: &str, known: &[String]) -> Option<Order> {
     let raw = text.trim();
     // "Aureola, " off the front, keeping the text's case after it.
-    let raw = match raw.get(..4) {
-        Some(lead) if lead.eq_ignore_ascii_case("aureola") => raw[4..].trim_start_matches([',', ' ', ':']),
-        _ => raw,
-    };
+    let raw = ["aureola", "auréola"]
+        .iter()
+        .find(|name| raw.get(..name.len()).is_some_and(|lead| lead.to_lowercase() == **name))
+        .map_or(raw, |name| raw[name.len()..].trim_start_matches([',', ' ', ':']));
     let lower = raw.to_lowercase();
     let is_known = |name: &str| {
         let wanted = normalize(name);

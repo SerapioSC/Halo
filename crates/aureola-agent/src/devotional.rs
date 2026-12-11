@@ -652,7 +652,8 @@ mod tests {
         assert_eq!(Plan::NewTestament.chapter(259).reference(), "Apocalipse 22");
         assert_eq!(Plan::NewTestament.chapter(260).reference(), "Mateus 1");
         assert_eq!(Plan::NewTestament.chapter(108).query(), "acts+20");
-        assert_eq!(Plan::NewTestament.chapter(117).query(), "1+corinthians+1");
+        assert_eq!(Plan::NewTestament.chapter(117).query(), "romans+1");
+        assert_eq!(Plan::NewTestament.chapter(133).query(), "1+corinthians+1");
     }
 
     #[test]
