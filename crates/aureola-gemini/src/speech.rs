@@ -145,7 +145,7 @@ mod tests {
     #[test]
     fn base64_round_trips() {
         assert_eq!(base64_decode("YXVyZW9sYQ==").unwrap(), b"aureola");
-        assert_eq!(base64_decode("SGFsbyBmYWxhIQ").unwrap(), b"Aureola fala!");
+        assert_eq!(base64_decode("QXVyZW9sYSBmYWxhIQ").unwrap(), b"Aureola fala!");
         assert!(base64_decode("not*base64").is_none());
     }
 
