@@ -42,6 +42,7 @@ pub const MUTE: &str = "Deixar o microfone mudo";
 pub const UNMUTE: &str = "Ligar o microfone";
 pub const WAKE_ON_HINT: &str = "Chamar pela voz: diga \"Halo\" e fale (ligado)";
 pub const WAKE_OFF_HINT: &str = "Chamar pela voz: diga \"Halo\" e fale (desligado)";
+pub const MINI_HINT: &str = "Mini-orb flutuante (clique na orb para voltar)";
 pub const WAKE_FAILED: &str = "Não consigo ficar esperando você dizer \"Halo\"";
 pub const WAKE_NO_SPEECH: &str = "o reconhecimento de fala em português do Windows não está disponível";
 pub const VOICE_FINISHING: &str = "Escrevendo as últimas palavras…";

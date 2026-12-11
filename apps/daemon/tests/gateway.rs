@@ -42,7 +42,7 @@ async fn ping_info_and_config() {
     assert_eq!(info.config_file, t.paths.config_file());
 
     let config = client.config().await.unwrap();
-    assert_eq!(config["gemini"]["model"], "gemini-3.8-flash");
+    assert_eq!(config["gemini"]["model"], halo_core::config::DEFAULT_GEMINI_MODEL);
     assert_eq!(read_gateway_info(&t.paths).unwrap().port, t.daemon.port());
 }
 
@@ -184,7 +184,7 @@ async fn agent_answers_through_the_gateway() {
 
     let summary: CostSummary = client.call(methods::COST_SUMMARY, ()).await.unwrap();
     assert_eq!(summary.today_runs, 1);
-    assert_eq!(summary.model, "gemini-3.8-flash");
+    assert_eq!(summary.model, halo_core::config::DEFAULT_GEMINI_MODEL);
 
     let bad = client.call::<_, SendResult>(methods::SESSION_SEND, serde_json::json!({"txt": "x"})).await;
     assert!(matches!(bad, Err(ClientError::Rpc(e)) if e.code == codes::INVALID_PARAMS));

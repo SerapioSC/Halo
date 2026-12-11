@@ -1359,3 +1359,23 @@ Gemini 4 reject (a hard 400 Halo does not fall back from).
 **Not tried with the real model** (quota): the first real message on the new chain, and whether Flash-Lite
 at `minimal` follows Halo's tool calls as reliably as Flash did — the fallback rescues busy/quota errors,
 not a wrong-but-successful call.
+
+## Floating mini-orb (2026-12-11)
+
+Spec: `docs/superpowers/specs/2026-12-11-mini-orb-design.md` (approach 1, as designed).
+
+- `apps/halo/src/mini_orb.rs`: a second deferred viewport (transparent, undecorated, always-on-top, no
+  taskbar), registered from `App::logic` so it survives the main window being minimized (throttled there;
+  the callback repaints itself at the phase rate). It owns its `Orb`, drawn with the flat-glow fallback —
+  there is no GL context of its own to compile the shader in — and breathes by size. Phase and voice level
+  cross from the app through statics (the callback cannot borrow `App`), as do the click-to-restore signal
+  and the orb's position (OS drag via `StartDrag`, position reported back each callback).
+- App: title-bar orb button (`Action::ToggleMini`), `set_mini` (minimize/restore with `bring_forward`),
+  the global hotkey and both `bring_forward` paths (second launch, "olha minha tela") restore from mini
+  instead of toggling blindly, and `schedule_repaint` no longer early-returns while mini. `Saved` gained
+  `mini`/`mini_pos` (egui points, like `position`) with the crate's first `Saved` tests (round-trip and
+  legacy-file defaults).
+
+**Not tried for real**: the interactive deferred viewport on Windows (click, drag, focus behaviour) — it
+is item 7 of `docs/MANUAL_SMOKE.md`; if input does not land, the spec's fallback is approach 2 (shrink
+the main window). The ghost-cursor overlay is gone while mini, as it already was while minimized.

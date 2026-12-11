@@ -161,10 +161,12 @@ Done and installed:
   for injected content, the manual smoke script and checklist (`scripts/manual-smoke.ps1`,
   `docs/MANUAL_SMOKE.md`), the orb screen split out of `app.rs` (`app/orb_body.rs`), and an Android
   debug-build job in CI. Everything is on `main` (and pushed) as of 2026-12-11.
+- Gemini defaults switched to Flash-Lite first (`gemini-3.5-flash-lite`, 500 free requests/day, `minimal`
+  thinking downgraded per model where rejected, per-model quota in the keys panel) — code and the user's
+  live config alike.
+- the floating mini-orb (`mini_orb.rs`: title-bar button, click restores, drag remembers the spot).
 
-Agreed and not started yet:
-
-1. A floating mini-orb (spec drafted 2026-12-11 in `docs/superpowers/specs/`, awaiting the user's approval).
+Agreed and not started yet: nothing. The next feature is talked through first (see "How features are made").
 
 Never tested with the real model or by voice, because the quota is small:
 

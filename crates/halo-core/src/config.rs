@@ -445,7 +445,7 @@ mod tests {
         let (store, report) = ConfigStore::open(&path).unwrap();
         assert!(report.created);
         assert_eq!(store.get(), &Config::default());
-        assert_eq!(store.get().gemini.model, "gemini-3.8-flash");
+        assert_eq!(store.get().gemini.model, DEFAULT_GEMINI_MODEL);
         assert!(path.exists());
     }
 

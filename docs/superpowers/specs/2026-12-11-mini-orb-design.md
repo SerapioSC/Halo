@@ -1,5 +1,8 @@
 # Floating mini-orb (short design)
 
+Status: implemented 2026-12-11 (approach 1, second deferred viewport; the mini orb draws with the
+flat-glow fallback, and its interactive click/drag awaits the manual test in `docs/MANUAL_SMOKE.md`).
+
 ## Why
 
 Halo's orb screen is the at-rest face, but the window is big and takes the screen. A small orb

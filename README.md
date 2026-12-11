@@ -52,6 +52,11 @@ something only it shows (a key, an approval, a question). Halo remembers which y
 
 In the chat, type and press Enter. The answer streams in as Halo writes it.
 
+**Mini-orb.** The small orb button in the title bar (next to the wake button) puts the window aside minimized
+and floats just the orb over your other windows, bottom-right at first. It shows the same states (breathing,
+working, amber when Halo needs you, grey when the brain is off). Drag it where you want — Halo remembers the
+spot — and click it (or press the hotkey, Alt+Space by default) and the full window comes back as it was.
+
 **Instant commands.** Short everyday orders are done at once on the PC, without asking Gemini, so they spend
 no request and no wait. Said or typed, with or without "Halo," and "por favor":
 

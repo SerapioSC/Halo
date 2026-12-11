@@ -114,6 +114,10 @@ struct Saved {
     /// The chat was open (`None`: never chosen; only the orb shows).
     #[serde(default)]
     chat: Option<bool>,
+    /// The floating mini-orb was on at exit: the window starts minimized, orb showing.
+    mini: bool,
+    /// Where the mini-orb floats (egui points, like `position`).
+    mini_pos: Option<[f32; 2]>,
 }
 
 impl Saved {
@@ -172,6 +176,8 @@ enum Action {
     Mute,
     /// The chat shown, or only the orb.
     Chat,
+    /// Shows the floating mini-orb (and the window minimized), or back to the full window.
+    ToggleMini,
     /// The paperclip: pick files to show Halo.
     Attach,
     /// Takes this attached file off the next message.
@@ -191,6 +197,8 @@ struct App {
     hotkey_label: Option<String>,
     /// The chat is shown; without it only the orb is, and you talk with Halo by voice.
     chat_open: bool,
+    /// The floating mini-orb is showing and this window is minimized.
+    mini_on: bool,
 
     connected: bool,
     connecting: bool,
@@ -290,7 +298,11 @@ impl App {
             if let Some(listener) = start.listener {
                 let ctx = cc.egui_ctx.clone();
                 listener.spawn(move || {
-                    window::bring_forward(hwnd);
+                    if crate::mini_orb::is_on() {
+                        crate::mini_orb::request_restore();
+                    } else {
+                        window::bring_forward(hwnd);
+                    }
                     ctx.request_repaint();
                 });
             }
@@ -304,9 +316,18 @@ impl App {
                 start.keys
             };
             let (inbox, pictures, look_ctx) = (tray.inbox(), tray.dir(), cc.egui_ctx.clone());
+            crate::mini_orb::set_on(saved.mini);
+            let window_ctx = cc.egui_ctx.clone();
             hotkeys::spawn(
                 keys,
-                move || window::toggle(hwnd),
+                move || {
+                    if crate::mini_orb::is_on() {
+                        crate::mini_orb::request_restore();
+                        window_ctx.request_repaint();
+                    } else {
+                        window::toggle(hwnd);
+                    }
+                },
                 move || {
                     if let Some(stop_all) = &stop_all {
                         stop_all();
@@ -319,7 +340,11 @@ impl App {
                     if let Some(file) = crate::attachments::screen_picture(&pictures) {
                         inbox.lock().expect("attachments lock").push(file);
                     }
-                    window::bring_forward(hwnd);
+                    if crate::mini_orb::is_on() {
+                        crate::mini_orb::request_restore();
+                    } else {
+                        window::bring_forward(hwnd);
+                    }
                     look_ctx.request_repaint();
                 },
             );
@@ -327,6 +352,7 @@ impl App {
         let preview = crate::upgrade::is_preview();
         let wake_on = !preview && saved.wake.unwrap_or(start.voice.wake);
         let chat_open = saved.chat.unwrap_or(false);
+        let mini_on = saved.mini;
         let speech = start.voice.speech.clone();
         let mut app = Self {
             tray,
@@ -362,6 +388,7 @@ impl App {
             wake: None,
             wake_on,
             chat_open,
+            mini_on,
             hands_free: None,
             listen_after: false,
             phone: crate::phone::Phone::start(
@@ -388,6 +415,10 @@ impl App {
         if wake_on {
             app.start_wake(&cc.egui_ctx);
         }
+        if mini_on {
+            // Back into the mini-orb as it was left (one frame may show the window first).
+            cc.egui_ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+        }
         // Back from an upgrade of itself: it opened, so it stays; say so here and on the phone.
         crate::upgrade::set_window(&cc.egui_ctx);
         if !preview {
@@ -405,6 +436,14 @@ impl App {
     fn drain(&mut self, ctx: &egui::Context) {
         if self.stop_requested.swap(false, Ordering::Relaxed) {
             self.stop();
+        }
+        if crate::mini_orb::take_restore() && self.mini_on {
+            self.set_mini(ctx, false);
+        }
+        if self.mini_on
+            && let Some(pos) = crate::mini_orb::position()
+        {
+            self.saved.mini_pos = Some(pos);
         }
         while let Ok(update) = self.link.updates.try_recv() {
             self.on_update(ctx, update);
@@ -520,6 +559,24 @@ impl App {
             self.start_wake(ctx);
         } else {
             self.wake = None;
+        }
+    }
+
+    /// The floating mini-orb on (this window minimized, the orb showing where it was left)
+    /// or off (the full window back in front, with its size and place untouched).
+    fn set_mini(&mut self, ctx: &egui::Context, on: bool) {
+        if self.mini_on == on {
+            return;
+        }
+        self.mini_on = on;
+        crate::mini_orb::set_on(on);
+        self.saved.mini = on;
+        ctx.send_viewport_cmd(ViewportCommand::Minimized(on));
+        if !on {
+            crate::mini_orb::hide(ctx);
+            if let Some(hwnd) = self.hwnd {
+                window::bring_forward(hwnd);
+            }
         }
     }
 
@@ -798,6 +855,7 @@ impl App {
                     self.scroll_to_end = true;
                 }
             }
+            Action::ToggleMini => self.set_mini(ctx, !self.mini_on),
             Action::Talk => {
                 if let Some(dictation) = &mut self.dictation {
                     // Talking: done, send it.
@@ -1055,7 +1113,7 @@ impl App {
         // A preview is looked at (a picture is taken of it): it moves as if it had the keyboard.
         let focused = focused || crate::upgrade::is_preview();
         let working = matches!(phase, Phase::Thinking | Phase::Writing | Phase::Acting | Phase::Approval);
-        if minimized {
+        if minimized && !self.mini_on {
             return;
         }
         if self.dictation.is_some() || self.speaker.as_ref().is_some_and(Speaker::active) {
@@ -1178,6 +1236,18 @@ impl App {
                 .clicked()
                 {
                     action = Some(Action::Wake);
+                }
+                // The floating mini-orb: a painted orb in a button slot (no glyph reads as one).
+                let mini_rect = slot(32.0);
+                let mini_response = ui.interact(mini_rect, Id::unique("mini-toggle"), Sense::click());
+                mini_response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, text::MINI_HINT));
+                if mini_response.hovered() || self.mini_on {
+                    let fill = if self.mini_on { CYAN.gamma_multiply(0.14) } else { SURFACE_HI };
+                    painter.rect_filled(mini_rect.shrink(2.0), CornerRadius::same(7), fill);
+                }
+                self.orb.paint(&painter, Rect::from_center_size(mini_rect.center(), Vec2::splat(22.0)));
+                if mini_response.on_hover_text(text::MINI_HINT).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                    action = Some(Action::ToggleMini);
                 }
                 let open = self.browser.is_open();
                 let globe = if open { text::BROWSER_HIDE } else { text::BROWSER_SHOW };
@@ -1750,6 +1820,14 @@ impl eframe::App for App {
         if self.browser.logic(ctx) {
             self.make_room(ctx);
         }
+        // Registered here, not in `ui`: passes keep running (throttled) while minimized,
+        // and the mini viewport repaints itself from its own callback in between.
+        let level = match (&self.dictation, &self.speaker) {
+            (Some(dictation), _) => dictation.shown_level(),
+            (None, Some(speaker)) => speaker.level(),
+            (None, None) => 0.0,
+        };
+        crate::mini_orb::show(ctx, self.phase(), level, self.saved.mini_pos);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -2496,5 +2574,34 @@ pub(crate) fn open_url(url: &str) {
                 SW_SHOWNORMAL,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_round_trips_through_json() {
+        let saved = Saved {
+            position: Some([10.0, 20.0]),
+            size: Some([800.0, 600.0]),
+            maximized: true,
+            sidebar: Some(false),
+            wake: Some(true),
+            chat: Some(false),
+            mini: true,
+            mini_pos: Some([1900.0, 980.0]),
+        };
+        let back: Saved = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert!(back == saved);
+    }
+
+    #[test]
+    fn an_older_window_file_has_no_mini_orb() {
+        // A window.json from before the mini-orb: the new fields default off.
+        let saved: Saved = serde_json::from_slice(br#"{"position":[1.0,2.0]}"#).unwrap();
+        assert!(!saved.mini);
+        assert_eq!(saved.mini_pos, None);
     }
 }

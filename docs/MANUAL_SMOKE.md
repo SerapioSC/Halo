@@ -58,6 +58,12 @@ is never sent there.
    when it wakes (or not) wrongly.
 6. **The phone, if handy.** Open the phone app, send a message, approve/deny a risky step from
    there, and check a notice arrives with the app closed.
+7. **The mini-orb.** Click the small orb button in the title bar (next to the wake button):
+   the window minimizes and just the orb floats, bottom-right the first time. Drag it somewhere
+   else, then click it — the full window comes back with its size and place untouched. Turn it
+   on again: it reappears where you left it. While it floats, ask Halo something that needs an
+   approval: the orb should turn amber, and clicking it opens the window on the card. Alt+Space
+   brings the window back too. Close Halo while mini and reopen: it starts mini again.
 
 Tick the item off only when you have *seen* it work; "the test passed" is not the same thing
 for items above.

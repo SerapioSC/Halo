@@ -30,6 +30,7 @@ mod instance;
 mod keys_panel;
 mod link;
 mod mcp;
+mod mini_orb;
 mod motion;
 mod orb;
 mod phone;
