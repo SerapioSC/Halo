@@ -151,13 +151,22 @@ async fn agent_answers_through_the_gateway() {
     let options = halo_daemon::DaemonOptions {
         gemini_base_url: format!("http://{address}"),
         gemini_key: std::sync::Arc::new(|| Ok(Some("test-key".into()))),
+        extra_tools: Vec::new(),
+        workbench: None,
+        memory: false,
+        waker: None,
     };
     let daemon = halo_daemon::start_with(paths.clone(), config, shutdown.clone(), options).await.unwrap();
 
     let client = Client::connect_discovered(&paths, "test").await.unwrap();
     let (_, mut events) = client.subscribe().await.unwrap();
-    let sent: SendResult =
-        client.call(methods::SESSION_SEND, SendParams { session_id: None, text: "oi".into() }).await.unwrap();
+    let sent: SendResult = client
+        .call(
+            methods::SESSION_SEND,
+            SendParams { session_id: None, text: "oi".into(), spoken: false, attachments: Vec::new() },
+        )
+        .await
+        .unwrap();
 
     let mut text = String::new();
     loop {

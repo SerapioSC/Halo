@@ -51,6 +51,38 @@ pub fn utc_datetime(t: SystemTime) -> String {
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}Z", of_day / 3600, (of_day % 3600) / 60)
 }
 
+/// How far the local clock is ahead of UTC, in seconds (Windows' time zone, daylight time
+/// included), rounded to the quarter hour. 0 where Halo can't tell.
+pub fn local_offset_secs() -> i64 {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::SYSTEMTIME;
+        use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
+        // SAFETY: both only fill in the structure they are given.
+        let (mut local, mut utc) = (unsafe { std::mem::zeroed::<SYSTEMTIME>() }, unsafe { std::mem::zeroed() });
+        unsafe {
+            GetLocalTime(&mut local);
+            GetSystemTime(&mut utc);
+        }
+        let secs = |t: &SYSTEMTIME| {
+            days_from_civil(i64::from(t.wYear), u32::from(t.wMonth), u32::from(t.wDay)) * SECS_PER_DAY
+                + i64::from(t.wHour) * 3600
+                + i64::from(t.wMinute) * 60
+        };
+        // The two clocks are read a moment apart.
+        ((secs(&local) - secs(&utc)) as f64 / 900.0).round() as i64 * 900
+    }
+    #[cfg(not(windows))]
+    0
+}
+
+/// `("YYYY-MM-DD", "HH:MM:SS")` on a clock `offset_secs` ahead of UTC.
+pub fn date_time_at(t: SystemTime, offset_secs: i64) -> (String, String) {
+    let secs = unix_secs(t) + offset_secs;
+    let (y, m, d) = civil_from_days(secs.div_euclid(SECS_PER_DAY));
+    let of_day = secs.rem_euclid(SECS_PER_DAY);
+    (format!("{y:04}-{m:02}-{d:02}"), format!("{:02}:{:02}:{:02}", of_day / 3600, (of_day % 3600) / 60, of_day % 60))
+}
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -67,6 +99,8 @@ mod tests {
         assert_eq!(utc_date(at(951_782_400)), "2000-02-29");
         assert_eq!(utc_date(at(1_798_761_600)), "2027-01-01");
         assert_eq!(utc_datetime(at(1_798_761_600 - 60)), "2026-12-31T23:59Z");
+        // Brasília, three hours behind: still the last day of the year.
+        assert_eq!(date_time_at(at(1_798_761_600 + 59), -3 * 3600), ("2026-12-31".into(), "21:00:59".into()));
     }
 
     #[test]

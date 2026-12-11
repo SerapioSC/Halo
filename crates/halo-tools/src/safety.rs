@@ -216,6 +216,37 @@ pub fn is_messaging(process: &str, title: &str) -> bool {
     BROWSERS.contains(&process) && SITES.iter().any(|site| title.contains(site))
 }
 
+/// Whether a web page is where people send messages or post (WhatsApp Web, Gmail, Discord…), by
+/// its address or its title.
+pub fn is_messaging_site(url: &str, title: &str) -> bool {
+    const HOSTS: [&str; 19] = [
+        "whatsapp.com",
+        "messenger.com",
+        "facebook.com",
+        "instagram.com",
+        "discord.com",
+        "telegram.org",
+        "slack.com",
+        "mail.google.com",
+        "outlook.live.com",
+        "outlook.office.com",
+        "outlook.office365.com",
+        "teams.microsoft.com",
+        "teams.live.com",
+        "linkedin.com",
+        "x.com",
+        "twitter.com",
+        "mail.yahoo.com",
+        "signal.org",
+        "threads.net",
+    ];
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    let host = host.split(':').next().unwrap_or_default().to_ascii_lowercase();
+    HOSTS.iter().any(|site| host == *site || host.ends_with(&format!(".{site}"))) || is_messaging("msedge", title)
+}
+
 /// Whether a control's name reads like a send button ("Send", "Enviar", "Reply"…).
 pub fn looks_like_send(name: &str) -> bool {
     let name = name.to_lowercase();
@@ -224,9 +255,64 @@ pub fn looks_like_send(name: &str) -> bool {
         .any(|word| name.split(|c: char| !c.is_alphanumeric()).any(|w| w == *word || w.starts_with(word)))
 }
 
+/// Whether text carries what looks like a secret: a password or key given after its label, or a
+/// token in a well-known shape (`sk-…`, `AIza…`, `ghp_…`, a JWT, a long random string). Halo never
+/// stores those (project notes, memory).
+pub fn looks_secret(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let labelled = ["password", "senha", "passwd", "api key", "api_key", "apikey", "secret", "token", "chave"]
+        .iter()
+        .any(|label| {
+            lower.match_indices(label).any(|(at, _)| {
+                let after = lower[at + label.len()..].trim_start_matches([' ', ':', '=', '"', '\'', '-']);
+                after
+                    .split_whitespace()
+                    .find(|w| !matches!(*w, "is" | "é" | "e" | "was" | "era" | "=" | ":"))
+                    .is_some_and(|w| w.len() >= 6 && !w.chars().all(char::is_alphabetic))
+            })
+        });
+    let shaped =
+        text.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | '(' | ')')).any(|word| {
+            let prefixed = ["sk-", "AIza", "ghp_", "gho_", "github_pat_", "xoxb-", "xoxp-", "glpat-", "AKIA"]
+                .iter()
+                .any(|p| word.starts_with(p) && word.len() >= 20);
+            let jwt = word.starts_with("eyJ") && word.matches('.').count() == 2 && word.len() > 40;
+            let random = word.len() >= 32
+                && word.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '+' | '/' | '='))
+                && word.chars().any(|c| c.is_ascii_digit())
+                && word.chars().any(|c| c.is_ascii_uppercase())
+                && word.chars().any(|c| c.is_ascii_lowercase());
+            prefixed || jwt || random
+        });
+    labelled || shaped
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn secrets_are_recognised() {
+        for text in [
+            "api key sk-abcdefghijklmnopqrstuvwxyz123456",
+            "the password is hunter2!",
+            "senha: Abc12345",
+            "use token ghp_0123456789abcdefghijABCDEFGHIJ",
+            "AIzaSyD-0123456789abcdefghijklmnopqrstu",
+            "key=Zx9Qm2Lp8Rt4Vb6Nc1Kd3Fg5Hj7Ws0Ye",
+        ] {
+            assert!(looks_secret(text), "{text}");
+        }
+        for text in [
+            "Prices are in cents.",
+            "The password field is on the login page.",
+            "Tokens are refreshed every hour by the auth service.",
+            "Run cargo test --workspace before committing",
+            "docs/specs/0001-shopping-cart-checkout-flow.md",
+        ] {
+            assert!(!looks_secret(text), "{text}");
+        }
+    }
 
     #[test]
     fn catastrophic_commands_are_forbidden() {
@@ -295,5 +381,16 @@ mod tests {
         assert!(looks_like_send("Enviar"));
         assert!(looks_like_send("Send message"));
         assert!(!looks_like_send("Anexar"));
+    }
+
+    #[test]
+    fn messaging_sites() {
+        assert!(is_messaging_site("https://web.whatsapp.com/", ""));
+        assert!(is_messaging_site("https://mail.google.com/mail/u/0/#inbox", ""));
+        assert!(is_messaging_site("https://user@discord.com:443/channels/1", ""));
+        assert!(is_messaging_site("https://example.com/", "Caixa de entrada (3)"));
+        assert!(!is_messaging_site("https://www.meta.ai/", "Meta AI"));
+        assert!(!is_messaging_site("https://notwhatsapp.com.evil.io/", ""));
+        assert!(!is_messaging_site("https://pt.wikipedia.org/wiki/WhatsApp_Web", "Wikipédia"));
     }
 }

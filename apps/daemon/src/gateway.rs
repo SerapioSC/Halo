@@ -20,7 +20,8 @@ use halo_agent::{Agent, Settings};
 use halo_core::{ConfigStore, Paths};
 use halo_protocol::methods::{
     self, ApprovalParams, AuthParams, AuthResult, CancelParams, DaemonInfo, KeyStatus, OkResult, PingResult,
-    SendParams, SendResult, SessionList, SubscribeResult, TranscriptParams,
+    QuestionParams, SendParams, SendResult, SessionList, SubscribeResult, ToolCallParams, ToolCallResult, ToolInfo,
+    ToolList, TranscriptParams,
 };
 use halo_protocol::rpc::codes;
 use halo_protocol::{Event, Notification, PROTOCOL_VERSION, Request, Response, RpcError, WS_PATH};
@@ -80,7 +81,7 @@ impl GatewayState {
     }
 
     /// Run settings from the current config.
-    fn settings(&self) -> Settings {
+    pub(crate) fn settings(&self) -> Settings {
         Settings::from_config(self.0.config.lock().expect("config lock").get())
     }
 
@@ -176,8 +177,9 @@ async fn session(socket: WebSocket, state: GatewayState) {
         tokio::select! {
             message = next_text(&mut stream) => match message {
                 Some(text) => {
-                    let reply = handle(&state, &text, &out, &mut forwarder);
-                    let _ = out.send(reply);
+                    if let Some(reply) = handle(&state, &client, &text, &out, &mut forwarder) {
+                        let _ = out.send(reply);
+                    }
                 }
                 None => break,
             },
@@ -195,6 +197,8 @@ async fn session(socket: WebSocket, state: GatewayState) {
     drop(out);
     let _ = writer.await;
 
+    // Its tool calls (an MCP client's) end with it.
+    state.0.agent.external_gone(client.id);
     state.0.clients.fetch_sub(1, Ordering::SeqCst);
     tracing::info!(client_id = client.id, client = %client.name, "client disconnected");
     state.0.events.emit(Event::ClientDisconnected { client_id: client.id, client: client.name });
@@ -238,16 +242,37 @@ fn authenticate(state: &GatewayState, text: &str) -> Result<(String, ClientInfo)
     Ok((reply(id, to_value(result)), client))
 }
 
+/// The reply to one request; `None` when it comes later, by itself (`tools.call`).
 fn handle(
     state: &GatewayState,
+    client: &ClientInfo,
     text: &str,
     out: &mpsc::UnboundedSender<String>,
     forwarder: &mut Option<JoinHandle<()>>,
-) -> String {
+) -> Option<String> {
     let request: Request = match serde_json::from_str(text) {
         Ok(request) => request,
-        Err(e) => return reply(Value::Null, Err(RpcError::new(codes::PARSE_ERROR, e.to_string()))),
+        Err(e) => return Some(reply(Value::Null, Err(RpcError::new(codes::PARSE_ERROR, e.to_string())))),
     };
+    if request.method == methods::TOOLS_CALL {
+        let p = match params::<ToolCallParams>(request.params) {
+            Ok(p) => p,
+            Err(e) => return Some(reply(request.id, Err(e))),
+        };
+        // It may wait for the user's approval: answer when it is done, without holding up the rest.
+        let (state, out, id, client_id) = (state.clone(), out.clone(), request.id, client.id);
+        let label = client.name.strip_prefix("mcp:").unwrap_or(&client.name).to_string();
+        tokio::spawn(async move {
+            let settings = state.settings();
+            let result = state.0.agent.call_external(client_id, &label, &p.name, p.args, &settings).await;
+            let result = match result {
+                Ok(output) => ToolCallResult { ok: true, output },
+                Err(e) => ToolCallResult { ok: false, output: serde_json::json!({"error": e.0}) },
+            };
+            let _ = out.send(reply(id, to_value(result)));
+        });
+        return None;
+    }
 
     let result = match request.method.as_str() {
         methods::PING => to_value(PingResult { server_time_ms: now_ms(), uptime_ms: state.uptime_ms() }),
@@ -278,7 +303,8 @@ fn handle(
             to_value(OkResult { ok: true })
         }
         methods::SESSION_SEND => params::<SendParams>(request.params).and_then(|p| {
-            match state.0.agent.send(p.session_id, &p.text, state.settings()) {
+            let settings = halo_agent::Settings { spoken: p.spoken, ..state.settings() };
+            match state.0.agent.send_with(p.session_id, &p.text, p.attachments, settings) {
                 Ok((session_id, run_id)) => to_value(SendResult { session_id, run_id }),
                 Err(e) => Err(RpcError::new(codes::REFUSED, e.to_string())),
             }
@@ -288,6 +314,13 @@ fn handle(
                 to_value(OkResult { ok: true })
             } else {
                 Err(RpcError::new(codes::REFUSED, "that approval is not waiting (already answered or expired)"))
+            }
+        }),
+        methods::QUESTION_ANSWER => params::<QuestionParams>(request.params).and_then(|p| {
+            if state.0.agent.answer_question(&p.question_id, &p.answer) {
+                to_value(OkResult { ok: true })
+            } else {
+                Err(RpcError::new(codes::REFUSED, "that question is not waiting (already answered or expired)"))
             }
         }),
         methods::RUN_CANCEL => params::<CancelParams>(request.params)
@@ -313,10 +346,31 @@ fn handle(
                 )),
             })
         }
+        methods::SESSION_DELETE => params::<TranscriptParams>(request.params).and_then(|p| {
+            if state.0.events.delete_session(&p.session_id) {
+                state.0.agent.forget(&p.session_id);
+                to_value(OkResult { ok: true })
+            } else {
+                Err(RpcError::new(codes::REFUSED, "that conversation is unknown or still running"))
+            }
+        }),
+        methods::TOOLS_LIST => to_value(ToolList {
+            tools: state
+                .0
+                .agent
+                .external_tools()
+                .into_iter()
+                .map(|spec| ToolInfo {
+                    name: spec.name.into(),
+                    description: spec.description.into(),
+                    schema: spec.schema,
+                })
+                .collect(),
+        }),
         methods::AUTH => Err(RpcError::new(codes::INVALID_REQUEST, "already authenticated")),
         other => Err(RpcError::new(codes::METHOD_NOT_FOUND, format!("unknown method {other:?}"))),
     };
-    reply(request.id, result)
+    Some(reply(request.id, result))
 }
 
 async fn forward_events(mut rx: broadcast::Receiver<halo_protocol::EventEnvelope>, out: mpsc::UnboundedSender<String>) {

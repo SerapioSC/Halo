@@ -99,6 +99,23 @@ pub struct FunctionResponse {
     pub response: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// Pictures that go with the result (a screenshot a tool took): Gemini 3's `inlineData` parts,
+    /// nested in the response as its docs advise (see [`picture_part`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Value>,
+}
+
+/// A picture for the model, as one part of a function response: `data` is base64.
+pub fn picture_part(mime_type: &str, data: &str, name: &str) -> Value {
+    serde_json::json!({ "inlineData": { "mimeType": mime_type, "data": data, "displayName": name } })
+}
+
+/// The pictures of a function response: (mime type, base64 data).
+pub fn pictures(response: &FunctionResponse) -> impl Iterator<Item = (&str, &str)> {
+    response
+        .parts
+        .iter()
+        .filter_map(|part| Some((part["inlineData"]["mimeType"].as_str()?, part["inlineData"]["data"].as_str()?)))
 }
 
 /// Appends a streamed part to a turn. Consecutive text deltas are joined into one part so the turn

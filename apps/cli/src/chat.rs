@@ -90,6 +90,9 @@ pub async fn turn(
                 "  … Gemini is busy; trying again in {:.0} s (attempt {attempt}): {reason}",
                 (delay_ms as f64 / 1000.0).ceil()
             )),
+            Event::ModelChanged { model, .. } => {
+                out.line(&format!("  … the model is busy or out of quota; going on with {model}"));
+            }
             Event::ApprovalRequested { approval_id, tool, summary, .. } => {
                 out.line(&format!("  ? {tool} wants to run:"));
                 for line in summary.lines() {
@@ -106,6 +109,28 @@ pub async fn turn(
                 }
                 if !approve {
                     out.line("    (declined)");
+                }
+            }
+            Event::QuestionAsked { question_id, question, options, .. } => {
+                out.line(&format!("  ? {question}"));
+                for (i, option) in options.iter().enumerate() {
+                    out.line(&format!("      {}. {option}", i + 1));
+                }
+                let typed = tokio::select! {
+                    answer = read_line("    > ") => answer?.unwrap_or_default(),
+                    _ = tokio::signal::ctrl_c() => String::new(),
+                };
+                // A number picks an option; anything else is the answer in the user's words.
+                let typed = typed.trim();
+                let answer = typed
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| n.checked_sub(1))
+                    .and_then(|i| options.get(i).cloned())
+                    .unwrap_or_else(|| typed.to_string());
+                match client.answer_question(&question_id, &answer).await {
+                    Ok(_) | Err(ClientError::Rpc(_)) => {}
+                    Err(e) => return Err(e.into()),
                 }
             }
             Event::RunFinished { outcome, message, steps, usage, cost_usd, today_usd, .. } => {

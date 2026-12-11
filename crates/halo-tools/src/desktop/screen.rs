@@ -11,6 +11,7 @@ use uiautomation::patterns::{
 };
 use uiautomation::types::{ControlType, Handle, TreeScope, UIProperty};
 
+use super::cursor::{self, Action as CursorAction, Pointer as CursorPointer};
 use super::win::{self, Button, WinInfo};
 use super::worker::{ELEMENTS, ElementInfo, State};
 use crate::ToolError;
@@ -202,7 +203,12 @@ pub fn click(state: &mut State, reference: &str, button: Button, count: u32) -> 
             }
             None => return Err(ToolError("the control is not on the screen".into())),
         }
-        win::click_at(x, y, button, count)?;
+        let pointer = match control_name(&element).as_str() {
+            "Hyperlink" => CursorPointer::Hand,
+            "Edit" | "Document" => CursorPointer::Text,
+            _ => CursorPointer::Arrow,
+        };
+        win::click_at_pointer(x, y, button, count, pointer)?;
         return Ok(json!({"clicked": reference, "x": x, "y": y, "how": "mouse"}));
     }
     if button != Button::Left {
@@ -228,13 +234,23 @@ pub fn click(state: &mut State, reference: &str, button: Button, count: u32) -> 
 /// Sets a field's text directly (no typing).
 pub fn set_value(state: &mut State, reference: &str, value: &str) -> Result<Value, ToolError> {
     let element = element(state, reference)?;
+    let rect = element.get_bounding_rectangle().ok();
     let pattern = element
         .get_pattern::<UIValuePattern>()
         .map_err(|_| ToolError("this control has no settable value; click it and use type_text instead".into()))?;
     if pattern.is_readonly().unwrap_or(false) {
         return Err(ToolError("this control is read-only".into()));
     }
+    if let Some(rect) = rect.filter(|rect| rect.get_width() > 0 && rect.get_height() > 0) {
+        let from = win::cursor_position();
+        let to = [(rect.get_left() + rect.get_right()) / 2, (rect.get_top() + rect.get_bottom()) / 2];
+        let duration = cursor::move_to(from, to, CursorAction::Type, CursorPointer::Text);
+        if cursor::overlay_ready() {
+            std::thread::sleep(duration);
+        }
+    }
     pattern.set_value(value).map_err(|e| ToolError(format!("could not set the value: {e}")))?;
+    cursor::ping();
     Ok(json!({"set": reference}))
 }
 
@@ -242,6 +258,17 @@ pub fn set_value(state: &mut State, reference: &str, value: &str) -> Result<Valu
 pub fn focus(state: &mut State, reference: &str) -> Result<WinInfo, ToolError> {
     let element = element(state, reference)?.clone();
     let window = focus_read_window(state)?;
+    if let Ok(rect) = element.get_bounding_rectangle()
+        && rect.get_width() > 0
+        && rect.get_height() > 0
+    {
+        let from = win::cursor_position();
+        let to = [(rect.get_left() + rect.get_right()) / 2, (rect.get_top() + rect.get_bottom()) / 2];
+        let duration = cursor::move_to(from, to, CursorAction::Type, CursorPointer::Text);
+        if cursor::overlay_ready() {
+            std::thread::sleep(duration);
+        }
+    }
     element.set_focus().map_err(|e| ToolError(format!("could not focus {reference}: {e}")))?;
     Ok(window)
 }

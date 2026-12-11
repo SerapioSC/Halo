@@ -14,6 +14,9 @@ use crate::{Error, Result};
 
 pub const LOG_LEVELS: [&str; 5] = ["trace", "debug", "info", "warn", "error"];
 pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.8-flash";
+/// Tried in this order when the main model is busy or out of quota. Each model has its own
+/// free-tier quota, and all of them accept `thinking_level = "low"`.
+pub const DEFAULT_FALLBACK_MODELS: [&str; 2] = ["gemini-3.6-flash", "gemini-3.5-flash-lite"];
 /// Gemini `thinkingLevel` values. Which ones a model accepts varies (3.8 Flash: low, medium, high).
 pub const THINKING_LEVELS: [&str; 5] = ["minimal", "low", "medium", "high", "xhigh"];
 
@@ -26,20 +29,95 @@ pub struct Config {
     pub agent: Agent,
     pub hud: Hud,
     pub safety: Safety,
+    pub voice: Voice,
+    pub memory: Memory,
 }
 
-/// The HUD window (`halo-hud`).
+/// Dictation: you speak, and the words appear in the message box (the microphone button).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Voice {
+    /// The language you speak, as a BCP-47 code ("pt-BR", "en-US"); empty: detected.
+    pub language: String,
+    /// One of [`VOICE_MODES`]:
+    /// - "smart": punctuation, capitals and small fixes, and spoken edits ("apaga a última frase");
+    /// - "verbatim": exactly the words said.
+    pub mode: String,
+    /// Your own words (names, slang, jargon) so they come out right. Added to Halo's own list.
+    pub vocabulary: Vec<String>,
+    /// When Halo says its answers out loud: one of [`SPEAK_MODES`].
+    /// - "spoken": when you spoke your message (the microphone);
+    /// - "always": every answer;
+    /// - "off": never.
+    pub speak: String,
+    /// Gemini's voice for Halo ("Puck", "Kore", "Sadachbia"…). If Gemini can't speak (no quota, no
+    /// internet), Windows' own Portuguese voice does.
+    pub speaker: String,
+    /// The Gemini model that speaks.
+    pub speech_model: String,
+    /// Saying "Halo" starts listening, without a click (heard on this PC by Windows' own speech
+    /// recognition; nothing leaves it until Halo hears its name). Also a button in the title bar.
+    pub wake: bool,
+    /// After a spoken answer, Halo listens a few seconds more for what you say next.
+    pub follow_up: bool,
+}
+
+pub const VOICE_MODES: [&str; 2] = ["smart", "verbatim"];
+pub const SPEAK_MODES: [&str; 3] = ["spoken", "always", "off"];
+pub const DEFAULT_SPEAKER: &str = "Puck";
+pub const DEFAULT_SPEECH_MODEL: &str = "gemini-3.8-flash-tts";
+
+impl Default for Voice {
+    fn default() -> Self {
+        Self {
+            language: "pt-BR".into(),
+            mode: "smart".into(),
+            vocabulary: Vec::new(),
+            speak: "spoken".into(),
+            speaker: DEFAULT_SPEAKER.into(),
+            speech_model: DEFAULT_SPEECH_MODEL.into(),
+            wake: true,
+            follow_up: true,
+        }
+    }
+}
+
+/// Halo's long memory: an Obsidian vault (a folder of Markdown notes).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Memory {
+    /// The vault's folder. Empty: the vault named "Halo Vault" that Obsidian knows, else
+    /// Documents\Halo Vault (created).
+    pub vault: String,
+    /// Every message and answer goes into the vault's diary (`Conversas\`).
+    pub diary: bool,
+}
+
+impl Default for Memory {
+    fn default() -> Self {
+        Self { vault: String::new(), diary: true }
+    }
+}
+
+/// Halo's window.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Hud {
-    /// Global hotkey that opens the HUD, e.g. "Alt+Space" or "Ctrl+Shift+H"; "off" for none.
-    /// Read when the daemon starts.
+    /// Global hotkey that brings Halo's window to the front while Halo is open (and minimizes it
+    /// when it is already in front), e.g. "Alt+Space" or "Ctrl+Shift+H"; "off" for none. Read when
+    /// Halo starts.
     pub hotkey: String,
+    /// Global hotkey "olha minha tela": a picture of the screen goes into the message box and Halo
+    /// comes to the front; "off" for none. Read when Halo starts.
+    pub look_hotkey: String,
 }
+
+/// The "olha minha tela" hotkey unless set.
+pub const DEFAULT_LOOK_HOTKEY: &str = "Ctrl+Alt+S";
 
 impl Default for Hud {
     fn default() -> Self {
-        Self { hotkey: crate::hotkey::DEFAULT_HUD_HOTKEY.into() }
+        Self { hotkey: crate::hotkey::DEFAULT_HUD_HOTKEY.into(), look_hotkey: DEFAULT_LOOK_HOTKEY.into() }
     }
 }
 
@@ -55,7 +133,7 @@ pub struct Safety {
     /// Whatever the mode, sending a message in a chat or mail app asks first, and a few things are
     /// never done (wiping disks, deleting Windows' own folders).
     pub ask: String,
-    /// Global hotkey that stops everything Halo is doing; "off" for none. Read when the daemon starts.
+    /// Global hotkey that stops everything Halo is doing; "off" for none. Read when Halo starts.
     pub stop_hotkey: String,
 }
 
@@ -94,16 +172,23 @@ pub struct Gateway {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Gemini {
-    /// The one model every request uses. Changed by hand; Halo never switches models on its own.
+    /// The model Halo uses when it can.
     pub model: String,
+    /// Models Halo switches to, in order, while `model` is busy (503) or out of quota (429).
+    /// Empty: `model` only.
+    pub fallback_models: Vec<String>,
     /// How hard the model thinks: one of [`THINKING_LEVELS`]. Higher costs more (thinking tokens
-    /// are billed as output).
+    /// are billed as output) and answers later.
     pub thinking_level: String,
 }
 
 impl Default for Gemini {
     fn default() -> Self {
-        Self { model: DEFAULT_GEMINI_MODEL.into(), thinking_level: "low".into() }
+        Self {
+            model: DEFAULT_GEMINI_MODEL.into(),
+            fallback_models: DEFAULT_FALLBACK_MODELS.map(String::from).to_vec(),
+            thinking_level: "low".into(),
+        }
     }
 }
 
@@ -121,7 +206,7 @@ pub struct Agent {
 
 impl Default for Agent {
     fn default() -> Self {
-        Self { max_steps: 25, max_cost_per_run_usd: 0.50, max_cost_per_day_usd: 3.00 }
+        Self { max_steps: 60, max_cost_per_run_usd: 0.50, max_cost_per_day_usd: 3.00 }
     }
 }
 
@@ -148,6 +233,15 @@ impl Config {
         } else if model.len() != self.gemini.model.len() {
             self.gemini.model = model.to_string();
         }
+        // Fallbacks: trimmed, no blanks, no repeats, never the main model again.
+        let mut fallbacks: Vec<String> = Vec::new();
+        for name in &self.gemini.fallback_models {
+            let name = name.trim();
+            if !name.is_empty() && name != self.gemini.model && !fallbacks.iter().any(|f| f == name) {
+                fallbacks.push(name.to_string());
+            }
+        }
+        self.gemini.fallback_models = fallbacks;
 
         let thinking = self.gemini.thinking_level.trim().to_ascii_lowercase();
         if THINKING_LEVELS.contains(&thinking.as_str()) {
@@ -194,12 +288,58 @@ impl Config {
             }
         }
 
+        let mode = self.voice.mode.trim().to_ascii_lowercase();
+        if VOICE_MODES.contains(&mode.as_str()) {
+            self.voice.mode = mode;
+        } else {
+            fixes.push(format!("voice.mode {:?} is not one of {VOICE_MODES:?}; using \"smart\"", self.voice.mode));
+            self.voice.mode = Voice::default().mode;
+        }
+        self.voice.language = self.voice.language.trim().to_string();
+        let mut words: Vec<String> = Vec::new();
+        for word in &self.voice.vocabulary {
+            let word = word.trim();
+            if !word.is_empty() && !words.iter().any(|w| w.eq_ignore_ascii_case(word)) {
+                words.push(word.to_string());
+            }
+        }
+        self.voice.vocabulary = words;
+        let speak = self.voice.speak.trim().to_ascii_lowercase();
+        if SPEAK_MODES.contains(&speak.as_str()) {
+            self.voice.speak = speak;
+        } else {
+            fixes.push(format!("voice.speak {:?} is not one of {SPEAK_MODES:?}; using \"spoken\"", self.voice.speak));
+            self.voice.speak = Voice::default().speak;
+        }
+        for (name, value, default) in [
+            ("speaker", &mut self.voice.speaker, DEFAULT_SPEAKER),
+            ("speech_model", &mut self.voice.speech_model, DEFAULT_SPEECH_MODEL),
+        ] {
+            let trimmed = value.trim();
+            if trimmed.is_empty() || !trimmed.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_'))
+            {
+                fixes.push(format!("voice.{name} {value:?} is not a name; using {default:?}"));
+                *value = default.into();
+            } else if trimmed.len() != value.len() {
+                *value = trimmed.to_string();
+            }
+        }
+        self.memory.vault = self.memory.vault.trim().to_string();
+
         match crate::hotkey::parse(&self.hud.hotkey) {
             Ok(Some(hotkey)) => self.hud.hotkey = crate::hotkey::format(&hotkey),
             Ok(None) => self.hud.hotkey = "off".into(),
             Err(e) => {
                 fixes.push(format!("hud.hotkey: {e}; using {:?}", crate::hotkey::DEFAULT_HUD_HOTKEY));
                 self.hud.hotkey = Hud::default().hotkey;
+            }
+        }
+        match crate::hotkey::parse(&self.hud.look_hotkey) {
+            Ok(Some(hotkey)) => self.hud.look_hotkey = crate::hotkey::format(&hotkey),
+            Ok(None) => self.hud.look_hotkey = "off".into(),
+            Err(e) => {
+                fixes.push(format!("hud.look_hotkey: {e}; using {DEFAULT_LOOK_HOTKEY:?}"));
+                self.hud.look_hotkey = DEFAULT_LOOK_HOTKEY.into();
             }
         }
 
@@ -386,6 +526,21 @@ mod tests {
         c.hud.hotkey = "Space".into();
         assert_eq!(c.sanitize().len(), 1);
         assert_eq!(c.hud.hotkey, "Alt+Space");
+    }
+
+    #[test]
+    fn fallback_models_default_and_are_cleaned() {
+        let (_dir, path) = temp_config();
+        // An older config without the key gets the default fallbacks.
+        std::fs::write(&path, "[gemini]\nmodel = \"gemini-3.8-flash\"\n").unwrap();
+        let (store, _) = ConfigStore::open(&path).unwrap();
+        assert_eq!(store.get().gemini.fallback_models, DEFAULT_FALLBACK_MODELS);
+
+        let mut c = Config::default();
+        c.gemini.fallback_models =
+            vec![" gemini-3.6-flash ".into(), String::new(), "gemini-3.8-flash".into(), "gemini-3.6-flash".into()];
+        assert!(c.sanitize().is_empty());
+        assert_eq!(c.gemini.fallback_models, ["gemini-3.6-flash"]);
     }
 
     #[test]

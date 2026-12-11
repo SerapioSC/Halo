@@ -213,7 +213,7 @@ pub trait LlmProvider: Send + Sync {
 
 **Decision: Halo uses Google Gemini, and only Gemini. There is no LLM router.** One model id lives in
 the config and every request uses it: the agent loop, sub-agents, summaries and vision. Voice uses the
-Gemini Live API (see §11). You change the model by hand in Settings; Halo never switches on its own.
+Gemini Live API (see §11). You pick the model in the config. When it is busy (503) or out of quota (429), the request moves at once to the next one in `gemini.fallback_models` (see "One app", at the end).
 
 Google has no official Gemini SDK for Rust, so `halo-gemini` is our own thin, well-tested client over the
 Gemini REST API (`models/{model}:streamGenerateContent?alt=sse`, key in the `x-goog-api-key` header) and
@@ -310,6 +310,9 @@ appears in Downloads → sort it; a build fails → explain it), recorded routin
 ---
 
 ## 8. Browser control (`halo-browser`)
+
+> **Superseded (2026-12-08):** Halo does not drive Chrome or Edge. It has its own browser, a panel inside its
+> window; see "Phase 4 (browser inside Halo)" at the end. The guards below still apply.
 
 - Launch Chrome or Edge with a **dedicated Halo profile** and `--remote-debugging-port`, controlled through
   CDP (`chromiumoxide`). Your personal browser is never touched unless you opt in later (extension bridge).
@@ -459,8 +462,8 @@ Estimates assume part-time solo work with Claude Code helping. Each phase ends w
 | 1 | **Brain** (2 wk) | `halo-gemini` (Gemini streaming + function calling + thought signatures, pricing), agent loop, event store, file read/list/search + shell (with approval), CLI chat, cost meter, keyring | From the CLI: "list the 10 biggest files in Downloads" works and shows its cost |
 | 2 | **Face** (2–3 wk) | HUD (Tauri, then native egui), the Core orb with states, command bar (`Alt+Space`), timeline, approval cards, mini mode | You use the HUD instead of the CLI for a day |
 | 3 | **Hands on Windows** (2–3 wk) | apps/windows/processes/power/audio tools, UIA snapshots + actions, overlay with ghost cursor, undo journal, Recycle Bin | "Open Notepad, write a shopping list and save it on the Desktop" works visibly |
-| 4 | **Browser** (2–3 wk) | CDP driver, snapshots with refs, actions, live view, download guard, injection wrapper, web research sub-agents | "Search X on three sites and give me a table with sources" works |
-| 5 | **Coder** (3 wk) | code tools, git, run/fix loop, Projects, spec writer, **Halo MCP server** | Halo fixes a failing build in a real repo; Claude Code drives Halo's browser through MCP |
+| 4 | **Browser** (2–3 wk) | Halo's own browser in a panel of its window (WebView2; see "Phase 4" below), page reading with numbered elements, real clicks and keys, questions with buttons (`ask_user`), password and messaging guards, web research sub-agents | "Open Meta AI, I sign in, you carry on" works; "Search X on three sites and give me a table with sources" works |
+| 5 | **Coder** (3 wk) | code tools, git, run/fix loop, Projects, spec writer, **Halo MCP server** | Halo fixes a failing build in a real repo; Claude Code drives Halo's browser through MCP. *Built 2026-12-10, see "Phase 5" below.* |
 | 6 | **Memory & skills** (2 wk) | memory store + search, memory UI, skills loader, save-as-skill | Halo remembers project facts across days and replays a saved skill |
 | 7 | **Voice** (2–3 wk) | push-to-talk, Gemini Live API session with tools, barge-in, local wake word, orb audio reactivity | A full spoken conversation that controls the PC |
 | 8 | **Integrations & automation** (2–3 wk) | MCP client + catalog UI, scheduler, triggers, missions, phone bridge (Telegram bot) | A morning briefing runs on schedule; you trigger a task from your phone |
@@ -658,7 +661,8 @@ window and focuses it.
 for shortcuts where reliable, and states the floor (Recycle Bin, never send without the user's OK).
 
 **Differences from the plan, for now:**
-- **No overlay or ghost cursor**: the real pointer moves; the orb shows that Halo is working.
+- **No overlay or ghost cursor**: the real pointer moves; the orb shows that Halo is working. (Since
+  2026-12-09 Halo draws its own cursor over the screen; see "Halo's cursor" under Phase 4.)
 - **No audit log of its own**: each conversation's JSONL already records every tool call, its arguments
   and result; scoped approvals ("always in this folder") are not built.
 - **The exit check used a file Halo opens** rather than "save it on the Desktop", to keep tests off the
@@ -675,3 +679,630 @@ run with the real model is still to do.
 
 **Quota.** A `429` whose `retryDelay` is longer than a minute (the free tier's daily limit says "retry in
 14 h") now ends the run at once with that time, instead of retrying.
+
+## One app (2026-12-08)
+
+**Decision (the user's): Halo is one ordinary app, `Halo.exe`.** It's a normal window, with a taskbar
+button, Alt+Tab and minimize, and closing it quits Halo. It replaces the daemon, the tray, the floating
+HUD and the installer.
+
+**The app**
+- The brain (`halo-daemon`, now a library) runs inside the app's process, on a small tokio runtime.
+- The window talks to the brain through the same local gateway the CLI uses.
+- `Halo.exe --headless` runs the brain without a window. `halo-cli` starts it that way when Halo isn't open.
+- Only one window runs per Halo home (a named mutex). Opening Halo again brings that window to the front.
+
+**Gone**
+- Autostart and the "start with Windows" Run entry. On its first start, the app deletes the old entry.
+- The tray icon.
+- `gerar-app-halo.cmd` and `scripts\install.ps1`.
+
+**Hotkeys**
+- Alt+Space brings Halo to the front, or minimizes it if it's already in front.
+- Ctrl+Alt+Backspace still stops everything.
+
+**Updating**
+- `Halo.exe` lives in `%LOCALAPPDATA%\Programs\Halo`.
+- An update renames the running exe aside and copies in the new one.
+- The app notices the new file and offers **Atualizar**, which restarts into it.
+- When it runs from that folder, the app keeps its Start-menu shortcut pointing at itself.
+
+**Interface**
+- The top bar shows the orb and the status. The conversation is in the middle: your messages in bubbles on
+  the right, and Halo's answers as plain text with markdown, streamed.
+- Steps show as small rows. An approval shows as an amber card.
+- The message box is at the bottom. Enter sends and Shift+Enter starts a new line.
+- The line under the box showed the model and today's cost (removed in the redesign below; `halo-cli cost` still has it).
+- The orb is drawn only while it's worth looking at. It stops when the window is idle in the background,
+  and nothing is drawn while the window is minimized.
+
+**Gemini: fallback instead of waiting.** The free tier of `gemini-3.8-flash` kept answering 503 "high
+demand", and then its 20 requests a day ran out. Halo now moves on instead of waiting:
+- A 503 or 5xx sets that model aside for 30 minutes (the busy answer alone took 6 s). A 429 sets it aside until `retryDelay`. A 404 sets it
+  aside for a day. The run continues at once on the next model in `fallback_models`; the defaults are
+  `gemini-3.6-flash` and `gemini-3.5-flash-lite`, each with its own quota. A `ModelChanged` event reports
+  the switch.
+- Halo waits only when every model is set aside:
+  - two short retries (2 s, then 4 s) if one is busy;
+  - the remaining time, if a quota returns within a minute;
+  - otherwise it stops and says when the quota is back.
+- `thinking_level` defaults to `low`. The prompt now asks for short, direct answers, like a person would give.
+
+## Phase 4 (browser inside Halo), started 2026-12-08
+
+**Decision (the user's):** Halo never drives Chrome or Edge. It has its own browser, inside its window,
+the way Claude has one: it opens a site in a panel beside the conversation and works there step by step.
+When it needs something only you can give, such as signing in, it asks a question with buttons
+("Login feito" / "Ainda não") and carries on from your answer. The target use is setting up things like
+Meta AI and WhatsApp agents.
+
+**Questions with buttons (`ask_user`)**
+- The agent intercepts the tool (`halo-agent/src/ask.rs`). It takes a question plus at most 4 options;
+  options are trimmed and duplicates dropped.
+- It emits `QuestionAsked` and waits up to 30 minutes for `question.answer`. Stopping the run cancels the
+  question.
+- The window shows the question as Halo's words with the options as pills. The first option is the main one.
+  Typing in the message box answers too. The answer shows as your reply.
+- The CLI prints numbered options; typing a number picks one.
+
+**The browser (`apps/halo/src/browser`)**
+- *Engine.* It's WebView2, the Edge engine that ships with Windows 11. Halo starts it without Microsoft's
+  `WebView2Loader.dll`: `loader.rs` reads the runtime's folder from the EdgeUpdate registry key (or the
+  newest version folder on disk), loads `EmbeddedBrowserWebView.dll` and calls
+  `CreateWebViewEnvironmentWithOptionsInternal`, as the loader does. Halo stays a single exe.
+- *Panel.* Each tab's page is a child window of Halo's window; only the current one is shown, over a
+  right-hand panel (resizable, 620 pt to start). Under the tabs, a toolbar: back, forward, reload (stop while
+  loading), an address pill (typed words become a Google search; a lock for https) and a "Halo" chip while
+  Halo acts on the page.
+  - The globe button opens and closes it; opening it with no tab opens a new one.
+  - When it opens, a narrow window grows (it stays on its monitor; not while maximized). The panel keeps its
+    starting width for a few frames, until the window has grown.
+  - A click elsewhere in Halo takes the keyboard back from the page.
+- *Tabs* (`web.rs`, `pane.rs`). One WebView2 controller per tab, sharing one environment and profile. The
+  strip sits in Halo's title bar over the panel, Chrome-style: the site's icon (`ICoreWebView2_15`
+  favicon as PNG, decoded with `image`; dark icons on a clear background are drawn light) or a spinner while
+  loading, the title, × on hover. A cyan dot marks a tab Halo acted on in the last 2.5 s. Middle click
+  closes; Ctrl+T, Ctrl+W, Ctrl+L. Closing the last tab closes the panel. A page's "open in a new window"
+  becomes a new tab.
+- *Profile.* The profile lives in `data\browser`, so sign-ins persist between launches.
+- *Links and popups.* Links that open a new tab open a new tab in the panel. Real popups (sign-in windows
+  that need their opener) stay popups.
+- *Threading.* The tools run on the brain's runtime and the page on the window's thread. `host.rs` passes
+  jobs (open, script, DevTools command, back) through a channel and wakes the window. A minimized window is
+  restored without taking focus.
+
+**Agent tools** (`tools.rs`; the window adds them to the brain, so `--headless` has none)
+- `browser_open`: loads a page and waits until it's loaded. Only http(s). `new_tab` opens it in a new tab.
+- `browser_tabs`: lists the tabs (number, title, address, which is current), switches to one, or closes one.
+- `browser_read`: returns the address, title, how far the page is scrolled, its text (up to 6,000 chars),
+  and its visible interactive elements as numbered lines, like `[12] button "Entrar"`. Open shadow roots are
+  included. A number stays with its element while that element exists.
+- `browser_click`: scrolls the element into view, then clicks its middle with a real mouse event (CDP
+  `Input.dispatchMouseEvent`).
+- `browser_type`: clicks into the field, selects what's there (or puts the cursor at the end), then sends
+  CDP `Input.insertText`. On a `<select>` it picks the option. `submit` presses Enter.
+- `browser_press`: presses one of a set of named keys.
+- `browser_scroll`: scrolls with the mouse wheel at the middle of the page, so lists and chats scroll too.
+- `browser_back`.
+
+**Guards**
+- Halo never types into a password field, nor one whose `autocomplete` mentions passwords. The error tells
+  the model to ask you instead. The prompt says the same about codes sent by SMS or e-mail.
+- On a messaging site, sending always asks first (`Tier::Message`): clicking a send-like button, Enter,
+  or `submit`. The sites are WhatsApp, Messenger, Facebook, Instagram, Discord, Telegram, Slack, Gmail,
+  Outlook, Teams, LinkedIn, X and others (`safety::is_messaging_site`).
+- Page text is data, not instructions, as before.
+
+**Prompt.** Halo keeps going step by step on its own, and stops only for what only you can give. For a
+sign-in, it opens the page and asks you to sign in in the panel.
+
+**The window, redone** (`app.rs`, `theme.rs`)
+- No Windows title bar (`with_decorations(false)`): one 40 pt bar of Halo's own. From left: the small orb
+  (not while the big one is in the middle), "Halo", what it is doing (a shimmer while it works, e.g.
+  "Abrindo meta.ai"), the new-conversation and globe buttons, the tabs, then minimize, maximize/restore
+  and close (46 pt each, close turns red). Dragging the bar moves the window (`StartDrag`, so snapping
+  works); a double click maximizes. The edges resize it (`BeginResize`); the page leaves 6 px at the right
+  and bottom edges for that.
+- Icons are Windows 11's own font, Segoe Fluent Icons (Segoe MDL2 Assets on Windows 10).
+- Steps show like a log: a timeline of one line per tool call (an icon on the line, a verb in the present
+  while running and in the past once done, a detail in monospace, the time it took). The running step
+  shimmers. After the run, more than 3 steps in a row fold into "N passos · X s", which opens on a click.
+  "Pensando…" with a spinner replaces the three dots.
+
+**Halo's cursor** (2026-12-09; desktop: `pointer.rs` + `halo-tools/src/desktop/cursor.rs`; page:
+`AGENT_CURSOR_JS` in `browser/tools.rs`). One look in both places, a small cyan comet that shows where
+Halo acts (on the desktop the real pointer still jumps there for the click itself; in a page it doesn't
+move at all):
+- *Flight.* A bright core with a thin ring (an open arc that turns while it flies) travels along a gentle
+  curve, slow at both ends, leaving a fading, tapering trail and a few sparks. On the desktop it leaves
+  from Halo's orb, or from where it last was if it acted in the last few seconds; in a page it comes in from
+  the left edge. Glides take 0.3–1.1 s by distance, and the tools wait until it arrives before they act.
+- *Click.* The head presses in and a ring opens out (two for a double click).
+- *Typing.* The head becomes a glowing caret that sits on the real one: in a page it is measured from the
+  field (a mirror of the input, or the selection in rich editors) on each `input` event; on the desktop
+  Windows reports it (`GetGUIThreadInfo`), read 65 ms after each key. Each letter typed rises from it and
+  fades; a space or a line break gives a puff of sparks.
+- A thin deep-teal edge keeps it readable on white windows. It fades out about 2 s after the last action.
+  The desktop one is a transparent, click-through window over all screens, shown only while there is
+  something to draw; the page one is a canvas in a shadow root, removed when it fades. `prefers-reduced-motion`
+  turns the page's flight into a jump and drops the letters.
+
+**Download guard** (2026-12-09; `browser/downloads.rs`, `DownloadStarting` in `web.rs`)
+- A download counts as Halo's when it starts in a research helper's tab, or within 8 s of Halo acting in
+  that tab (opening, clicking, typing, keys, back; reading doesn't count). Anything else is yours and goes
+  where WebView2 puts it.
+- Halo's programs and scripts are cancelled (`SetCancel`): `.exe`, `.msi`, `.msix`/`.appx`, `.bat`/`.cmd`,
+  `.com`, `.scr`, `.ps1`, `.vbs`, `.js`, `.wsf`, `.hta`, `.lnk`, `.reg`, `.dll`, `.jar`, `.iso`/`.vhd`,
+  `.chm`, macro Office files and others. The action's result says it was blocked and tells the model to
+  let you download it yourself.
+- Halo's other downloads go to `Downloads\Halo` (`SetResultFilePath`); a taken name becomes
+  "name (2).ext". Their progress (`StateChanged`) is tracked.
+- The action that started a download reports it (file, where it is saved, done or still downloading);
+  `browser_read` lists the last few downloads as they stand.
+
+**Web research helpers** (2026-12-09; `halo-agent/src/research.rs`, `Helpers` in `browser/tools.rs`)
+- The `research` tool takes 1–4 tasks (trimmed, duplicates dropped) and exists only when the app gives the
+  agent a workbench (`halo_tools::Workbench`); the CLI and `--headless` have none.
+- The agent runs the helpers at once (`join_all`). Each opens a bench, a new tab in the background
+  (`Op::HelperTab`), shown only if no other tab is open. Its tools are pinned to that tab: open, read,
+  click, scroll and back; no typing or keys. Clicks are script clicks and scrolls are scripted, since no
+  mouse reaches a hidden tab, and the comet isn't drawn there. Hidden tabs keep the panel's last size, so
+  pages lay out.
+- A helper is a small loop with its own instruction (search with Google or DuckDuckGo addresses, only
+  read, cite the address after each fact) at the low thinking level, for up to 10 model calls; the last
+  one can't call tools, so it must report. Reports are clipped to 4,000 chars. Its tab closes when it's
+  done, even when it fails.
+- Its tool calls show in the timeline as "ajudante N · …"; the costs of its requests count in the run's
+  total and against the per-run limit. The tool fails only if every helper failed.
+
+**Verified**
+- With a scripted Gemini, two research helpers opened Brasil and Portugal on Wikipedia in background tabs at
+  once, read them and reported. The run answered with both reports, the steps showed "Pesquisou 2
+  ajudantes" and each helper's steps, and the tabs closed.
+- With a scripted Gemini and a local test page, clicking a PDF link saved it to the Halo downloads folder
+  (reported as downloading, then done) and clicking an `.exe` link was refused; only the PDF reached the
+  disk.
+- With a scripted Gemini, Halo opened Wikipedia, read it, typed a search with Enter and read the results.
+  Then it asked a question with buttons; you clicked "Login feito" and it finished.
+- With a scripted Gemini, Halo opened ChatGPT, then Meta AI in a new tab, read both, scrolled and listed
+  the tabs; two tabs with icons and titles, the steps live, then folded. Typing addresses, Ctrl+T, maximize,
+  restore, resizing by the edge and moving by the bar were checked with screenshots.
+- The cursor, with a scripted Gemini and bursts of screenshots: in Wikipedia it flew in, clicked the search
+  box and followed the caret letter by letter; on the desktop it left the orb, flew to a test text window
+  and followed the caret there, line break included.
+- The exe imports no WebView2 DLL.
+
+**Still to do**
+- Try it with the real Gemini on Meta AI, and a real research question.
+
+## Phase 5 (coder), started 2026-12-09
+
+**Code tools** (`halo-tools`: `code.rs`, `check.rs`, `git.rs`, `project.rs`)
+- `edit_file` replaces exact text (once, or every time with `replace_all`) and keeps the file's line
+  endings. When the text isn't there it says why: found on several lines (it lists them), the same lines
+  but for spaces, or only the first line matching. The old file goes to the undo journal, and the result is
+  a short diff (2 lines of context). Protected places (Windows, Program Files) are refused, as for writes.
+- `run_check` runs a project's build, test or lint: the given command, or the one guessed from the files
+  (cargo, npm scripts or `tsc`, go, dotnet, pytest). It reads the output for problems (rustc's `-->` lines
+  and test panics, MSBuild and tsc `file(l,c): error`, Python tracebacks, gcc and go `file:l:c:`) and
+  returns pass or fail, the counts, up to 15 problems by file and line, the summary lines and the last 6 KB
+  of output. Tier Danger: it runs the project's code.
+- `git` runs git without a shell (`GIT_TERMINAL_PROMPT=0`, no colour, no quoted paths). Looking is Read;
+  branches and staging are Write; **commit and push are Message: they always ask**, like sending a
+  message. Branch names and paths can't be options. No amend, reset or force; a push sets the upstream when
+  there is none.
+- `project` opens a folder as a project (kind, commands, `AGENTS.md`/`CLAUDE.md`, README, top entries,
+  docs, git summary) and keeps the list in `projects.json` with each project's notes. A note that looks like
+  a secret (a password, a key, a token) is refused.
+- The instruction tells Gemini how to work on code: open the project, check, read the errors, edit the
+  smallest change, check again until it passes (stop and explain when the same problem keeps coming back;
+  never weaken or skip a test to pass), never commit unless asked, and write specs in `docs/specs/` and decisions in `docs/adr/` with fixed sections.
+
+**Halo's MCP server** (`apps/halo/src/mcp.rs`, `halo-agent/src/external.rs`, gateway `tools.list`/`tools.call`)
+- `Halo.exe mcp` speaks MCP over stdin and stdout (newline-delimited JSON-RPC; protocol versions
+  2024-11-05 to 2025-11-25): `initialize`, `ping`, `tools/list`, `tools/call`. It only relays: each call
+  goes to the open Halo through its gateway, as client `mcp:<name>`, and the reply comes back as text.
+- The tool list is built in the MCP process the same way Halo builds it, so it answers while Halo is closed.
+  A call made then says to open Halo. It never starts Halo: a program started by another app may run in
+  that app's sandbox, apart from the user's real Halo.
+- Offered: the browser tools and the desktop tools (`EXPOSED`). Not offered: files, commands, git, `ask_user`
+  and `research`. The caller has its own; Halo's value is its browser with the user's sign-ins and its
+  hands on the desktop.
+- In Halo each client gets a run of its own ("Claude Code está usando o Halo", `client` on `run_started`)
+  in its own conversation; the window switches to it unless you are in the middle of something. The run
+  ends 60 s after the last call or when the client leaves. Danger calls always ask, whatever `[safety]`
+  says; message sends ask as always; the emergency stop cancels them.
+
+**Verified**
+- With a scripted Gemini (through `halo-cli ask`), Halo fixed a Rust project whose build failed: it opened
+  the project (Rust, its commands, `AGENTS.md`, git clean), built it (1 error, `src\main.rs` line 7,
+  E0308), read the file, changed `total` to `total.to_string()` with `edit_file`, built it again (passed)
+  and showed the git diff. The file on disk was fixed.
+- With a small MCP client (PowerShell, spawning `Halo.exe mcp` like Claude Code does): initialize, 16 tools
+  listed, `browser_open` opened example.com in Halo's browser, `browser_read` read it, `list_windows`
+  worked, and `run_shell` was refused. Halo's window showed "Claude Code está usando o Halo" with the
+  three steps. With Halo closed, the list still came and the calls said to open Halo.
+- Tests: an external client's run, its steps, a closing window asking even with `ask = "never"`, and the
+  run ending when the client leaves; `edit_file`, `run_check` parsing, `git` on a real repository,
+  `project`, secret detection.
+
+**Still to do**
+- Try the fix loop with the real Gemini on a real repo, and Claude Code itself through MCP (after you add
+  Halo with `claude mcp add`).
+
+## Dictation (2026-12-10; `apps/halo/src/voice/`)
+
+The first piece of voice (§11): speak into the message box instead of typing. Not yet the spoken
+conversation of Phase 7.
+
+- **Engine.** Gemini's live transcription model, `gemini-3.5-transcribe-live`, over the Live API WebSocket
+  (`BidiGenerateContent`, key in the URL, never logged).
+  - The setup asks for `TEXT`, `inputAudioTranscription` with `languageCodes` (`[voice] language`), `mode`
+    `SMART` (punctuation, capitals, spoken edits) or `VERBATIM`, and `customVocabulary`.
+  - The vocabulary is Halo's list (names, everyday Brazilian slang) after the user's own words.
+  - Free on the free tier, with its own limits (not the 20 a day of the chat model).
+- **Audio.** `cpal` opens Windows' default input device (WASAPI) only while the button is on. Each block
+  becomes mono, then 16 kHz by `Resampler` (averaging when going down, so high pitches don't fold back as
+  noise), then 16-bit PCM in 100 ms messages, base64.
+  - The microphone opens before the connection: words said while connecting are kept and sent.
+  - The loudness drives the button's ring.
+  - `HALO_DEV_MIC_WAV` (debug builds) plays a WAV file instead of the mic.
+- **Text.** The server sends `interimInputTranscription` (a guess while you speak) and
+  `inputTranscription`. In SMART mode the latter is the session's whole text, replaced each time, so earlier
+  words can change; in VERBATIM it is a piece to append.
+  - The box shows what it held before + final text + current guess.
+  - Stopping sends `audioStreamEnd` and waits for the last words: up to 2.5 s while a guess is pending,
+    0.9 s otherwise.
+  - A session ends at its 10-minute limit; a longer dictation goes on in a new one, keeping the text.
+- **Window.** The microphone button sits before send, with Ctrl+M as the key.
+  - The button states: a ring that follows your voice while listening; a spinner while connecting or
+    finishing.
+  - The title bar shows "Ouvindo…".
+  - Send while listening finishes, then sends. Esc stops. Typing stops the dictation, and the typed text
+    wins.
+  - Errors (no microphone, Windows privacy, key, quota, network) show under the box in Portuguese.
+
+**Verified**
+- Real Gemini: Windows' pt-BR voice (Maria), with slang and pauses, played through the pipeline at speaking
+  pace. The text grew every ~0.5 s and came back as "E aí, mano, tudo certo com você? Tipo, eu queria saber
+  se o build do Cometa passou, tá ligado? Se não passou, bora consertar esse bagulho hoje mesmo, valeu."
+  The slang was kept, punctuation was added, and "passou." became "passou, tá ligado?" as the sentence went
+  on. It ended 0.9 s after the stop.
+- The same run in Halo's window, through Ctrl+M, with "Oi Halo," already typed: the words appeared after
+  it while the ring followed the voice; the box followed the end; the caret ended at the end, and typing
+  went on there.
+- Tests: the setup message, SMART and VERBATIM text, base64, the resampler (48 kHz, 44.1 kHz, 8 kHz), WAV
+  reading, the vocabulary, and a whole dictation against a pretend Live server (every sample delivered,
+  guess then final text, `Done`).
+
+**Not tried yet**: a real microphone (only the user can, by speaking), and sending while listening.
+
+## Review, motion and local pages (2026-12-10)
+
+- **Local pages** (`browser/local.rs`). `browser_open` and the address box take a path or a `file:///`
+  address.
+  - A folder means its `index.html`.
+  - Only kinds of file a browser shows are opened: pages, PDF, images, text, media. Programs and anything
+    else are refused with a reason.
+  - The fix came from a real failure: Halo found a game's `index.html` but could not open it, because the tool
+    only took http(s).
+- **Changes** (`changes.rs`). Each `edit_file`/`write_file` step carries its "+N −M", taken from the call's
+  own arguments.
+  - The diff is a line LCS, after cutting the lines that are the same at both ends; very big texts are shown
+    as all out, then all in.
+  - A click on the step opens the lines. A finished answer that changed files ends with one card, per file,
+    each opening to its lines.
+- **Motion** (`motion.rs`).
+  - A piece rises and fades in the first time it is drawn: messages, steps, words, questions, the changes card.
+  - The greeting opens with two rings and the orb growing with a slight overshoot.
+  - The browser panel stays dark while the window widens, then a band of cyan light sweeps across it, a grid
+    behind it and the globe coming up; the WebView2 page (a window over everything) is placed only after.
+  - While dictating, the orb's energy, ripples and rings follow the voice, and the message box glows.
+  - Windows' "Animation effects" off turns all of it off (`SPI_GETCLIENTAREAANIMATION`).
+- **Chat.** Copy and "Pedir de novo" under answers, and suggestion chips on the greeting screen.
+
+**Verified**
+- With the real Gemini, Halo was asked to open a game's folder: it listed it, opened `index.html` in its
+  browser and described the menu.
+- The game was then broken with no hint (a misspelled field, so the build failed; a level rule wrong, so 2
+  tests failed). Halo fixed it on its own: project, git status, git diff, build, read, two edits, build, test.
+  Checked independently afterwards: the build passes, 9/9 tests pass, and the diff against the original is
+  empty.
+- A scripted turn that writes one file and edits another twice shows +15, +4 −1 and +2 −1 on the steps, and
+  "Alterou 2 arquivos +21 −2" in the card. Opening app.rs shows the right lines.
+- Captured frame by frame: the opening rings, and the browser's sweep (after the window grows). The sweep was
+  later replaced by the slide below.
+- The suggestions centered by line; a click sends.
+
+## Redesign: conversations, message box, sliding browser (2026-12-10)
+
+- **Look.** A graphite palette (page `#0E1014`, side `#121419`, surfaces `#181B21`/`#21252D`, lines
+  `#2A2F39`); cyan only where Halo is alive (the orb, listening, the conversation on screen). The orb is
+  unchanged.
+- **Conversations kept** (daemon `transcripts.rs`). Each conversation's UI events go to
+  `conversations\<id>.jsonl`, one `{"at", "event"}` per line; the newest 300 come back at start. A run
+  still open when Halo closed is closed as cancelled ("Halo was closed").
+  - `session.delete` removes one (not while it runs): its file, and the brain's copy in memory. The
+    brain's own log in `sessions\` stays, as the audit trail.
+  - The brain goes on from an older conversation: `Session::load` replays its log (`content` records,
+    minus `dropped_message`), then settles a turn left half-done.
+- **Side list** (`sidebar.rs`). "Nova conversa", then the conversations grouped by local day (Hoje, Ontem,
+  Últimos 7 dias, Últimos 30 dias, Mais antigas; the offset comes from `GetLocalTime`/`GetSystemTime`).
+  - The current one has a cyan mark; one at work has a breathing dot.
+  - The bin asks "Apagar?" for 4 s.
+  - At 760 px and wider it is a panel that slides open (0.24 s); narrower, it floats over the conversation
+    with the rest dimmed, and Esc, a click outside, or opening a conversation closes it.
+  - Its state is kept in `window.json` (`sidebar`). Ctrl+Shift+S toggles it.
+  - Rows, the bin and "Nova conversa" are accessible buttons.
+- **Message box.** A card: the text on top, a toolbar under it with the microphone and send on the right.
+  - Send is a white disc with an arrow (dim when empty) and a stop square while Halo works.
+  - The microphone is a ghost icon; listening, it is a cyan disc with a ring that follows the voice, and a
+    small wave with "Ouvindo…" shows at the left of the toolbar.
+  - The model and today's cost line is gone.
+- **Browser slide** (`browser/pane.rs`). The panel's width eases from 0 to its size over 0.4 s while the
+  window grows by the same amount, step by step (`window::widen`, which now also narrows and reports what it
+  did). What is in the panel keeps its full width, so the moving edge uncovers it.
+  - The WebView2 page is placed once the panel is in, after a few frames for the window's last step.
+  - Closing slides it back out, and the window gives back what it grew, unless it was resized meanwhile.
+- **Fix.** Two answers with tables in one conversation drew "First use of ScrollArea/Grid ID" in red: each
+  answer now has its own id scope.
+- **Window.** It now opens at 1000×720.
+
+**Verified** (debug build, a scripted pretend Gemini, captures of the test window)
+- Three conversations made, one reopened from the list and continued; the list re-sorted.
+- Halo closed and opened again: the list came back, an older conversation opened and went on (the brain
+  loaded it from its log) and got its answer.
+- In a 640 px window the list floated over the dimmed conversation; deleting one asked "Apagar?" and then
+  removed it, file included.
+- The browser opened in a 900 px window: frames show the panel uncovering as the window grew to 1364, then
+  the page. Closing it slid it out and the window went back to 900.
+- `cargo clippy -D warnings`, `cargo fmt --check` and the workspace tests pass.
+
+**Not tried**: dictation with the new microphone button (it needs the real Live API).
+
+## Voice, memory, livelier talk (2026-12-10)
+
+- **Memory in Obsidian** (`halo-agent/src/memory.rs`). The vault the user's earlier assistant (Jarvis)
+  started, renamed "Halo Vault", is Halo's long memory. Its layout is kept.
+  - Finding it (`memory::find`): `memory.vault`, else the vault named "Halo Vault" in Obsidian's
+    `obsidian.json`, else one Obsidian lost because its folder was renamed to that (its entry is fixed while
+    Obsidian is closed), else `Documents\Halo Vault`, made and registered.
+  - Diary: after each run, `Conversas\YYYY-MM-DD.md` gets `### HH:MM:SS (voz|digitado · ferramentas: …)`,
+    `**Você:**`, `**Halo:**` (local time, `halo_core::time::local_offset_secs`). `memory.diary` turns it off.
+  - Each request's system instruction is the stable base plus the vault brief: how to use it,
+    `Perfil\Personalidade.md`, `Perfil\Chefe.md` and `Aprendizado\Lições.md` without front matter (12k
+    characters each at most). It stays byte-identical while those notes don't change, so the cache works.
+  - Tools: `remember` (a line in `Memórias\<tema>.md`, and in `Chefe.md` with `always`; repeats skipped),
+    `recall` (word search over every note, accents ignored, best 12 lines with their note and, in the
+    diary, the time), `forget` (the lines go, and are listed in `Aprendizado\Correções.md`).
+  - The daemon opens the vault only when `DaemonOptions::memory` is on (the app); tests never touch a real one.
+- **Halo talks back** (`apps/halo/src/voice/speak.rs`, `halo-gemini/src/speech.rs`).
+  - A message whose words came from the microphone is sent with `spoken: true` (`session.send`); the agent
+    adds "[spoken …]" to it and the diary says "voz". When its run ends Done, its last words are said.
+  - Gemini's TTS through the Interactions API (`POST /v1beta/interactions`, `gemini-3.8-flash-tts`, voice
+    "Puck", a style note in `speech_metadata`); the WAV plays with `PlaySoundW`, and its loudness every 40 ms
+    drives the orb and the lights.
+  - Fallback: Windows' System.Speech with the pt-BR voice, in a hidden PowerShell (the words go base64).
+  - Markdown, tables, code, link addresses and emoji are not said; at most 1,500 characters, cut at a
+    sentence end. Esc, the microphone, stop or a new message quiets it. `voice.speak`: spoken | always | off.
+- **Manner.** The prompt's "How to talk" is now an upbeat Brazilian friend: slang when the user uses it,
+  matching their tone, a light question now and then in casual talk, at most one emoji. The greeting is "E aí!
+  Bora fazer o quê hoje?".
+- **Window.**
+  - The message box is one row: the text, then (dictating) a small wave, the microphone and send, 32 px each;
+    the row is 44 px tall in all.
+  - What Halo is doing is no longer written in the title bar.
+  - Behind the conversation and the box, three soft lights drift (`backdrop.rs`: radial meshes, no texture),
+    brighter while Halo works, listens or speaks; still with reduced motion.
+  - Fix: the bin on a conversation flickered under the mouse (over the bin, the row was not hovered, so the
+    bin hid). The row's area under the mouse now decides.
+
+**Verified**
+- Tests: the vault (seed, brief, diary, remember/recall/forget, the renamed-vault fix), the agent writing the
+  diary and sending the vault in its instruction (pretend Gemini), the TTS request and WAV handling, the
+  speakable text. Clippy, fmt and the workspace tests pass.
+- One real request to `gemini-3.8-flash-tts`: 3.1 s of speech came back in 4 s.
+- The debug window with a copy of the real vault and a pretend Gemini: "Lembra quem é meu irmão?" recalled
+  the lines about Jhonatta from `Pessoas\`, the diary got the exchange, the voice was made and played.
+- The bin stays put under the mouse.
+- The real vault folder was renamed (Obsidian was closed).
+
+**Not tried**: dictation → spoken answer end to end (it needs the real microphone and Live API); the
+Windows-voice fallback in the app; the real Halo fixing Obsidian's list on its first start.
+
+## Hands-free voice (2026-12-10)
+
+The old Jarvis project and its leftovers were removed (to the Recycle Bin); its useful ideas were listed and
+this one was picked first: talking to Halo with no clicks.
+
+- **The name** (`apps/halo/src/voice/wake.rs`). Windows.Media.SpeechRecognition, on the PC, with an SRGS
+  grammar: an optional greeting, the name as it is said ("Rêilo", "Ralo"; "Halo" written alone would be read
+  "alô"), then `GARBAGE`. A continuous session on its own MTA thread, restarted if it stops by itself (given
+  up after 5 times in a minute); results with High or Medium confidence wake Halo, all are logged.
+  - The microphone (cpal) is open while it waits and its last 12 s are kept. When the name is heard, the
+    dictation gets the audio from 350 ms before the phrase started, then the live microphone: "Halo, abre o
+    YouTube" said in one breath is not lost.
+  - The name is taken off the start of the text (`without_name`: a word within one or two letters of its
+    spellings, alone or after a greeting), only in a dictation the name started.
+  - A short two-note sound says it is listening.
+- **Ending by itself** (`hands_free.rs`): sent after 1.3 s quiet (microphone level under 0.3) or 2.6 s with no
+  new words, or at 90 s; dropped when nothing was said in 7 s (6 s after an answer).
+- **Follow-up**: a spoken message (any dictation) whose answer is said aloud listens again when the voice ends
+  (`voice.follow_up`), without the name.
+- **Switch**: a title bar button (`voice.wake` by default, the choice kept in `window.json`). Off closes the
+  microphone. Wake while Halo speaks stops the voice.
+- Debug builds: `HALO_DEV_WAKE_AT=<s>` pretends the name was said at the start, for tests with
+  `HALO_DEV_MIC_WAV`.
+
+**Verified**
+- Unit tests: the kept audio and the tap, the name taken off (spellings, greetings, words left alone), when a
+  hands-free dictation is sent or dropped.
+- The real recognizer compiled the grammar and listened (log), in the debug app; the title button turned it
+  off and on.
+- End to end with a recorded call (Windows' Maria saying "Rêilo, quanto é dois mais dois?" as the
+  microphone, the name pretended): the real live transcription got the whole sentence from the kept audio,
+  it was sent by itself after the silence, the real Gemini answered, the answer was said, Halo listened again
+  and stopped after 6 s of silence. The transcription wrote the name "Treilo", which led to the looser match.
+
+**Not tried**: the real name said into the real microphone (how often it wakes by mistake or misses).
+
+## Halo on the phone (2026-12-10)
+
+- **Server** (`apps/halo/src/phone/`): axum on 127.0.0.1:47821, in the app's process, on its own thread and
+  runtime. It serves the web app (embedded files) and an API that passes calls to the brain with a
+  `halo_client::Client` ("Celular"): sessions, transcript, send (with `spoken`), approve, answer, cancel, and
+  `/api/events`, a WebSocket with the brain's event envelopes.
+- **Letting phones in**: `POST /api/pair {name}` makes a request (at most 3 waiting, 5 min each) that the
+  window shows as a modal ("Liberar este celular?", the taskbar flashes); allowed, the phone gets a 32-byte
+  random secret once (`GET /api/pair/{id}`), kept in `phones.json`. Every other call needs it (Bearer, or
+  `?token=` for the WebSocket); 401 sends the phone back to asking.
+- **Tailscale** (`phone/tailscale.rs`): `tailscale status --json` (installed? signed in? this PC's name),
+  then `tailscale serve --bg http://127.0.0.1:47821` unless `serve status` already has it. When HTTPS is off
+  in the tailnet, the link Tailscale prints is shown. Checked at start, every minute until ready (then every
+  10), and when the panel opens or a button asks.
+- **Panel** (`phone/panel.rs`): a title bar button (phone glyph); a modal with the steps that are missing,
+  or the QR code (the `qrcode` crate, painted as cells) and the address (click copies it), and the phones let
+  in with "Remover".
+- **App** (`phone/web/`): one page, no framework. Pairing screen; header with the orb (states: working,
+  waiting for you, offline) and a one-line state; the conversation rebuilt from events (text streaming,
+  tool steps, approval and question cards); a drawer with the conversations (Hoje/Ontem/Antes) and "Falar as
+  respostas"; the message box with the phone's speech recognition (a dictated message is sent when you stop
+  and its answer is said with the phone's voice) and send/stop. It reconnects by itself and catches up from
+  the transcript. Manifest and a service worker (the app's own files only) make it installable.
+
+**Verified**
+- Unit tests: letting in (once, refusals, removal, saved), too many requests, the secret from header or
+  address, Tailscale's HTTPS link.
+- In the browser pane as a phone (375×812), with the debug app and a pretend Gemini: asked for access, it
+  was allowed in the window (UI Automation), the empty screen showed, a message went and the answer streamed
+  with its memory step; the conversations drawer listed them.
+- This PC has Tailscale signed in: Halo set up `serve`, and `https://midia.taildc34aa.ts.net/` served the
+  app with a valid certificate, refusing the API without a secret (401).
+
+**Not tried**: a real phone (installing the app, its microphone and voice, the service worker; the browser
+pane blocks service workers and refused the script on the Tailscale address).
+
+## Notices on the phone (2026-12-10)
+
+- **Web Push without a library** (`apps/halo/src/phone/push.rs`): RFC 8291 encryption (P-256 ECDH, HKDF,
+  AES-128-GCM, one record) and an RFC 8292 VAPID ticket (ES256), with RustCrypto crates and reqwest. Halo's
+  key is made once (`push-key.txt`). A 404/410 from the push service forgets the phone's address.
+- **What is told**: only runs sent from the phone (their ids, from `/api/send`): permission asked, question
+  asked (both stay until seen), the answer (its first 180 characters) or why it did not finish. Not while an
+  app is on screen: the app says `{"visible": …}` over its WebSocket.
+- **API**: `GET /api/push/key`, `POST /api/push {subscription | null}` (https push services only; never this
+  PC, an IP or the tailnet). The service worker shows the notice and, tapped, opens its conversation
+  (`/?s=<session>`).
+- **Also**: Gemini requests now give up after 90 s without an answer starting (it once hung a run from the
+  phone for minutes) and are retried like a network error.
+
+**Verified**: the encryption gives RFC 8291's own example byte for byte; the ticket verifies with the public
+key; the choice of what to tell (unit tests); the installed Halo starts the notices watcher.
+**Not tried yet**: a notice reaching the real phone.
+
+## Voice, screen and updates on the phone
+
+- Done: `/api/ask` and `/api/speech` (Gemini's voice), the voice sheet, quick-settings tile and shortcuts, listening for "Halo, ..." while the screen is on, an accessibility service behind `phone_screen` (send taps in chat apps always ask), alarms and timers, in-app updates from `/api/app/apk`, the ring-of-light orb in the chat app.
+- Next: a wake word that works with the screen off (needs a model download, asked first).
+
+## Self-upgrade engine
+
+- Done: `upgrade_self` (status, apply, rollback): integrity lock on the safety files built into the exe, every test and the release build as the gate, swap with `Halo.rollback.exe` kept, restart, a guard that rolls back when the new Halo does not open, the user told after the restart (window and phone), `upgrades.jsonl`; prompt sections for building new projects and fixing Halo itself; `agent.max_steps` default 60.
+- Not done: detecting that Claude Code is out of tokens (Halo cannot see it; you ask Halo directly), a coding model of its own for long jobs.
+
+## Other AI keys and what each has left
+
+- Done: `halo_core::keys` (keys.json, secrets per store in Credential Manager, monthly spending, Gemini requests per day, DeepSeek's peak balance); `halo_gemini::providers` (detection by shape and probe; Anthropic Messages and chat-completions adapters behind Gemini's types, thinking blocks kept as `claudeBlock` parts and never sent to Gemini, tool-call ids, rate-limit meter, provider errors); the brain's model list = Gemini's models + every key, routed by `provider:model#id`, credit-out (402 and spend codes) sets a key aside for 6 h, refused keys until restart; spending recorded per key; Claude prices; "Quanto sobra" bars in the side and the "Chaves e limites" window; a Claude key works without any Gemini key; end-to-end test (Gemini out of quota → Claude answers, spend kept, thinking replayed).
+- Not done: streaming for the other providers (answers come whole), OpenAI and DeepSeek prices, voice on the other providers.
+
+## Orb mode, and fixes from use (2026-12-10)
+
+- Done: only the orb by default (chat closed; `chat` in window.json), touch to talk, mute button, answers spoken, chat back for keys, approvals and questions; message box text centered with the buttons (checked on screen); the name said in Portuguese ("Rálo", rated "low" by Windows at raw ≈ 0.2) now wakes Halo, room noise (raw < 0.05) does not; Anthropic's "credit balance is too low" (a 400) sets the key aside like any credit-out, and other providers' errors no longer say "Gemini"; `upgrade_self apply` lists the files it changed and refuses when none did.
+
+## Sharper brain, eyes, a preview before upgrades, live captions (2026-12-10)
+
+- Brain (`halo-agent`): `context::for_request` shortens old tool results in what is sent (the newest 3 tool turns whole; `research` and `ask_user` results always whole; the boundary moves 4 turns at a time so request starts stay cacheable) and keeps pictures only with the last 2 tool turns; the session log keeps results whole and no pictures. `repeats::Repeats` refuses a third identical call that gave the same result twice in a row. The prompts were rewritten from the old ones: every turn counts (parallel calls, actions answer with their result, `find` instead of scrolling), pictures when looks matter, spoken answers for the ear, the phone, and the self-upgrade order (edit, check, preview, apply; nothing claimed before apply).
+- Pictures: a tool output's `_picture` (`halo_tools::picture`) goes to the model inside the function response (Gemini 3 multimodal function responses, `inlineData` in `functionResponse.parts`), as an image block in Claude's tool result, and as a user image after the tool message for OpenAI; DeepSeek gets a note.
+- Browser: each action waits for the page to settle (a MutationObserver change count plus the tab's loading state, at most 5 s) and answers with the page; `browser_read` reads in order from what is on screen (`find`: matches from the whole page; `whole`: up to 15 000 characters); `browser_look` takes a picture (CDP `Page.captureScreenshot`, JPEG, about 1280 px wide).
+- Desktop: `screen` with `look` adds a PNG of the window (`PrintWindow` with full content, shrunk to 1280 px wide, 5-bit colour) and how a point in it maps to the screen for `click`.
+- Self-upgrade: `upgrade_self preview` builds the release and opens it with `HALO_PREVIEW` and a scratch home (no phone server, wake word, hotkeys, shortcut, vault or notices) and answers with a picture of its window; `status` lists `changed_since_open`.
+- Face: the orb screen's caption follows what happens (your words; the step being taken; the words being said, lit in step with the voice, which holds during its pauses; Windows' voice at its usual pace); the controls fade with the mouse away; orb and chat fade into each other (the orb's shader takes the painter's opacity).
+- Not done: a picture of the browser for the research helpers (they read text only).
+
+## Instant commands (2026-12-11)
+
+Short Portuguese orders are done on the PC without the model (spec:
+`docs/superpowers/specs/2026-12-11-instant-commands-design.md`, plan: `docs/superpowers/plans/2026-12-11-instant-commands.md`).
+
+- `halo-agent::instant`: `parse` matches whole sentences only (name, politeness, accents and punctuation
+  ignored) for volume, music, screen lock/off and "abre X"; `answer` builds the ready sentence.
+- `Agent::run` takes that path first: one call through `call_tools` (same events, tiers, approvals), a
+  `TextDelta` with the answer, plain-text history, `RunStarted.model = "instantâneo"`, no request counted.
+  An app that would not open falls through to the model.
+- New tool `media` (Windows' media session: play, pause, toggle, next, previous, now) and `power screen_off`.
+- The chat shows "Instantâneo, sem gastar cota" under such answers; the timeline names music steps.
+
+## Learned commands (2026-12-11)
+
+A sentence the model did the same way twice is learned (spec:
+`docs/superpowers/specs/2026-12-11-learned-commands-design.md`, plan: `docs/superpowers/plans/2026-12-11-learned-commands.md`).
+
+- `halo-agent::commands`: `Comandos.md` (vault root, else the data folder) with one block per command; candidates
+  in `commands-seen.json`; `steps_of` keeps runs whose non-reading steps are all `Tier::Write` calls of launch,
+  browser_open, volume, media, power lock/screen_off, press_keys, type_text, window, clipboard.
+- `Agent::run`: replays a learned command step by step through `call_tools` (`model = "comando gravado"`, no
+  request), falls through to the model when a step fails, records eligible model runs after they finish;
+  "grava esse comando" learns the conversation's last exchange at once.
+- The vault brief tells the model about `Comandos.md`; the chat shows "Comando gravado, sem gastar cota".
+
+## Reminders and scheduled tasks (2026-12-11)
+
+Spec: `docs/superpowers/specs/2026-12-11-reminders-design.md`, plan: `docs/superpowers/plans/2026-12-11-reminders.md`.
+
+- `halo-agent::reminders`: `reminders.json` (say/ask, once/daily/weekdays/weekly, next firing), local-time math,
+  the on-PC sentence parser (add, list, cancel), `Lembretes.md`, the `reminders` tool, and the `Waker` trait.
+- `Agent`: reminder orders answered at once in `run`; `fire_due` (ticked by the daemon every 10 s, first after
+  6 s) says `say` reminders as a `client = "Lembrete"` conversation, sends `ask` ones to the model with that
+  label, and lists those more than 2 minutes late as missed; `resync_reminders` on start.
+- App: `alarm::TaskWaker` (installed, not preview) keeps `\Halo\Lembrete-<id>` tasks in Task Scheduler with
+  `schtasks /XML`; the window flashes and says Lembrete runs; the phone gets a "Lembrete" notice.
+
+## Showing things to Halo (2026-12-11)
+
+Spec: `docs/superpowers/specs/2026-12-11-show-halo-design.md`.
+
+- Protocol: `SendParams.attachments` (paths) and `RunStarted.files` (names).
+- `halo-agent::attach`: pictures and PDFs as inline data, text files as text, the rest as paths;
+  `Agent::send_with`; messages with files skip the at-once paths; `context::for_request` keeps attached files on
+  their message and the next one only.
+- Providers: Claude gets image and document blocks, OpenAI image_url and file parts, DeepSeek a note.
+- `halo-tools`: `desktop::shot::monitor_shot` (the monitor under the mouse, Halo's windows excluded with
+  `WDA_EXCLUDEFROMCAPTURE` for that instant), `screen` `whole_screen`, `system::clipboard_files` /
+  `clipboard_picture` (CF_HDROP, CF_DIB).
+- App: `attachments::Tray` (drop, Ctrl+V, the paperclip's open-file dialog, chips), `hud.look_hotkey`
+  (Ctrl+Alt+S), the user's bubble lists the files.
+
+## "Bom dia" and watching things (2026-12-11)
+
+Spec: `docs/superpowers/specs/2026-12-11-morning-and-watches-design.md`.
+
+- `halo-agent::morning`: `morning.json`, Open-Meteo geocoding (words tried from all to fewer, the rest matching
+  the state/country) and forecast, `brief`, "minha cidade é…" / "liga/desliga o bom dia".
+- `halo-agent::watch`: `watches.json`; download (no partial files, sizes still 15 s), folder, program, site
+  (hash of the page's words; a condition goes to the model); the parser and the `watch` tool.
+- `Agent::tick` (the daemon's 10 s loop): reminders, watches, `good_morning` (from 5:00, user input in the last
+  2 min via `halo_tools::system::idle_secs`); `announce` takes a label; `is_notice` for "Lembrete", "Bom dia" and
+  "Aviso" (said, window flashes, phone notice titled by the label).
+
+## Text snippets and PC health (2026-12-11)
+
+Spec: `docs/superpowers/specs/2026-12-11-snippets-and-pc-health-design.md`.
+
+- `halo-agent::snippets`: `Atalhos.md` (`## name` sections, read on every use), the parser (save/paste/list/delete;
+  paste, change and delete only for saved names), secrets refused by name and by shape.
+- `halo_tools::system::paste`: back to the user's window (`desktop::win::target(None)`), Ctrl+V, the old clipboard
+  text put back; also the `clipboard` tool's `paste` action.
+- `halo_tools::system::{health, quick_health, clean_temp}` (GetSystemTimes, GlobalMemoryStatusEx,
+  GetDiskFreeSpaceExW, GetTickCount64; temp items older than a day to the Recycle Bin).
+- `halo-agent::health`: parser, `report`, `cleaned`, `Alerts` (checked every minute from `Agent::tick`, once a
+  local day each), the `pc_health` tool. `do_order` is async now.

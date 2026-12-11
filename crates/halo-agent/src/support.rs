@@ -1,4 +1,4 @@
-//! Small building blocks: ids, cancellation, pending approvals.
+//! Small building blocks: ids, cancellation, approvals and questions waiting for the user.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -40,28 +40,38 @@ impl Cancel {
     }
 }
 
-/// Approvals waiting for the user, by id.
-#[derive(Default)]
-pub struct Approvals(Mutex<HashMap<String, oneshot::Sender<bool>>>);
+/// Answers the user still has to give, by id.
+pub struct Waiting<T>(Mutex<HashMap<String, oneshot::Sender<T>>>);
 
-impl Approvals {
-    pub fn register(&self, approval_id: &str) -> oneshot::Receiver<bool> {
+/// Yes/no on a risky step.
+pub type Approvals = Waiting<bool>;
+/// Answers to Halo's questions (`ask_user`).
+pub type Questions = Waiting<String>;
+
+impl<T> Default for Waiting<T> {
+    fn default() -> Self {
+        Self(Mutex::default())
+    }
+}
+
+impl<T> Waiting<T> {
+    pub fn register(&self, id: &str) -> oneshot::Receiver<T> {
         let (tx, rx) = oneshot::channel();
-        self.0.lock().expect("approvals lock").insert(approval_id.to_string(), tx);
+        self.0.lock().expect("waiting lock").insert(id.to_string(), tx);
         rx
     }
 
     /// Delivers the user's answer. `false` when nobody is waiting for that id (already answered,
     /// timed out, or never asked).
-    pub fn respond(&self, approval_id: &str, approved: bool) -> bool {
-        match self.0.lock().expect("approvals lock").remove(approval_id) {
-            Some(tx) => tx.send(approved).is_ok(),
+    pub fn respond(&self, id: &str, answer: T) -> bool {
+        match self.0.lock().expect("waiting lock").remove(id) {
+            Some(tx) => tx.send(answer).is_ok(),
             None => false,
         }
     }
 
-    pub fn forget(&self, approval_id: &str) {
-        self.0.lock().expect("approvals lock").remove(approval_id);
+    pub fn forget(&self, id: &str) {
+        self.0.lock().expect("waiting lock").remove(id);
     }
 }
 

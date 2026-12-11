@@ -9,10 +9,10 @@ use tracing_subscriber::EnvFilter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
-pub const LOG_FILE_PREFIX: &str = "halo-daemon";
+pub const LOG_FILE_PREFIX: &str = "halo";
 const KEEP_DAYS: usize = 14;
-const QUIET_DEPENDENCIES: &str =
-    "hyper=warn,hyper_util=warn,tungstenite=warn,tokio_tungstenite=warn,tray_icon=warn,muda=warn";
+const QUIET_DEPENDENCIES: &str = "hyper=warn,hyper_util=warn,tungstenite=warn,tokio_tungstenite=warn,eframe=warn,\
+                                  egui_glow=warn,winit=warn";
 
 /// Keep the returned guard alive for the whole process: dropping it flushes and stops the writer.
 pub fn init(log_dir: &Path, level: &str, console: bool) -> anyhow::Result<WorkerGuard> {

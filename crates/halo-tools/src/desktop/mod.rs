@@ -2,8 +2,10 @@
 //! and keyboard like a person would. Sending a message in a chat or mail app always asks first
 //! ([`Tier::Message`]).
 
+pub mod cursor;
 mod screen;
-mod win;
+pub mod shot;
+pub(crate) mod win;
 mod worker;
 
 use std::collections::HashSet;
@@ -13,7 +15,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::safety::{is_messaging, looks_like_send};
-use crate::{BoxFuture, Tier, Tool, ToolCx, ToolError, ToolResult, parse_args};
+use crate::{BoxFuture, PICTURE, Tier, Tool, ToolCx, ToolError, ToolResult, parse_args, picture};
+use cursor::{Action as CursorAction, Pointer as CursorPointer};
 use win::{Button, WinInfo};
 
 /// Time for the app to react before Halo reads it again.
@@ -49,6 +52,49 @@ fn done(mut value: Value, window: &WinInfo) -> Value {
     value["window"] = json!(window.hwnd.to_string());
     value["title"] = json!(window.title);
     value
+}
+
+fn window_cursor(window: &WinInfo, args: &WindowArgs) {
+    let (left, top, right, bottom) = window.rect;
+    let from = win::cursor_position();
+    let (start, end, action, pointer) = match args.action.as_str() {
+        "focus" => (from, [left + 48, top + 14], CursorAction::Move, CursorPointer::Arrow),
+        "minimize" => (from, [right - 120, top + 14], CursorAction::Click, CursorPointer::Arrow),
+        "maximize" | "restore" => (from, [right - 74, top + 14], CursorAction::Click, CursorPointer::Arrow),
+        "close" => (from, [right - 28, top + 14], CursorAction::Click, CursorPointer::Arrow),
+        "place" => {
+            let target_width = args.width.unwrap_or(right - left).max(100);
+            let target_height = args.height.unwrap_or(bottom - top).max(100);
+            let target_left = args.x.unwrap_or(left);
+            let target_top = args.y.unwrap_or(top);
+            let width_changed = target_width != right - left;
+            let height_changed = target_height != bottom - top;
+            let target_right = target_left + target_width;
+            let target_bottom = target_top + target_height;
+            let (start, end, pointer) = match (width_changed, height_changed) {
+                (true, true) => {
+                    ([right - 3, bottom - 3], [target_right - 3, target_bottom - 3], CursorPointer::NwSeResize)
+                }
+                (true, false) => (
+                    [right - 3, (top + bottom) / 2],
+                    [target_right - 3, target_top + target_height / 2],
+                    CursorPointer::HorizontalResize,
+                ),
+                (false, true) => (
+                    [(left + right) / 2, bottom - 3],
+                    [target_left + target_width / 2, target_bottom - 3],
+                    CursorPointer::VerticalResize,
+                ),
+                (false, false) => ([left + 24, top + 14], [target_left + 24, target_top + 14], CursorPointer::Move),
+            };
+            (start, end, CursorAction::Drag, pointer)
+        }
+        _ => return,
+    };
+    let duration = cursor::move_to(start, end, action, pointer);
+    if cursor::overlay_ready() {
+        std::thread::sleep(duration);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -388,6 +434,7 @@ impl Tool for Window {
             let args: WindowArgs = parse_args(args)?;
             worker::run(move |_| {
                 let window = win::find(&args.window)?;
+                window_cursor(&window, &args);
                 match args.action.as_str() {
                     "focus" => win::focus(window.hwnd)?,
                     "minimize" => win::minimize(window.hwnd),
@@ -406,6 +453,7 @@ impl Tool for Window {
                     }
                     other => return Err(ToolError(format!("unknown action {other:?}"))),
                 }
+                cursor::ping();
                 std::thread::sleep(SETTLE);
                 let after = win::info(window.hwnd);
                 let mut result = json!({"done": args.action});
@@ -425,6 +473,19 @@ impl Tool for Window {
 
 // ---------------------------------------------------------------------------------------------
 
+/// The main window of process `pid`, once it has one (Halo's own processes included).
+pub fn window_of(pid: u32) -> Option<isize> {
+    win::window_of(pid)
+}
+
+/// A picture (PNG) of the main window of process `pid`: what a preview of a new Halo looks like.
+pub fn picture_of(pid: u32) -> Result<Vec<u8>, ToolError> {
+    let hwnd = win::window_of(pid).ok_or_else(|| ToolError("that program has no window".into()))?;
+    shot::window_png(hwnd)
+}
+
+// ---------------------------------------------------------------------------------------------
+
 pub struct Screen;
 
 #[derive(Deserialize)]
@@ -434,6 +495,10 @@ struct ScreenArgs {
     window: Option<String>,
     #[serde(default)]
     max_controls: Option<usize>,
+    #[serde(default)]
+    look: bool,
+    #[serde(default)]
+    whole_screen: bool,
 }
 
 impl Tool for Screen {
@@ -445,7 +510,10 @@ impl Tool for Screen {
         "Read what a window shows: its controls (buttons, fields, menus, lists, text) as an outline, each with a \
          reference like e12 for click, type_text and set_value, plus field values and which control has the \
          focus. Call it before clicking, and again after a step to check that it worked. References change with \
-         every call."
+         every call. With look, a picture of the window comes too: for what controls don't tell (photos, charts, a \
+         canvas or a game, how a design looks, an app whose controls can't be read). A picture costs more than the \
+         outline: look when it matters. With whole_screen, only a picture of the whole screen (the monitor under the \
+         mouse, Halo's own window left out): for \"olha minha tela\", an error the user sees, anything across windows."
     }
 
     fn schema(&self) -> Value {
@@ -453,7 +521,9 @@ impl Tool for Screen {
             "type": "object",
             "properties": {
                 "window": window_property(),
-                "max_controls": {"type": "integer", "minimum": 20, "maximum": 800, "description": "Most controls to list (default 250)."}
+                "max_controls": {"type": "integer", "minimum": 20, "maximum": 800, "description": "Most controls to list (default 250)."},
+                "look": {"type": "boolean", "description": "Also send a picture of the window (default false)."},
+                "whole_screen": {"type": "boolean", "description": "Only a picture of the whole screen, no controls (default false)."}
             }
         })
     }
@@ -463,9 +533,13 @@ impl Tool for Screen {
     }
 
     fn describe(&self, args: &Value) -> String {
+        if args["whole_screen"].as_bool() == Some(true) {
+            return "look at the whole screen".into();
+        }
+        let verb = if args["look"].as_bool() == Some(true) { "look at" } else { "read" };
         match args["window"].as_str() {
-            Some(window) => format!("read {window}"),
-            None => "read the screen".into(),
+            Some(window) => format!("{verb} {window}"),
+            None => format!("{verb} the screen"),
         }
     }
 
@@ -473,6 +547,21 @@ impl Tool for Screen {
         Box::pin(async move {
             let args: ScreenArgs = parse_args(args)?;
             let max = args.max_controls.unwrap_or(250).clamp(20, 800);
+            if args.whole_screen {
+                let shot = tokio::task::spawn_blocking(|| shot::monitor_shot(shot::MAX_WIDTH))
+                    .await
+                    .map_err(|e| ToolError(e.to_string()))??;
+                return Ok(json!({
+                    PICTURE: picture("image/png", crate::util::base64(&shot.png)),
+                    "picture": {
+                        "left": shot.left,
+                        "top": shot.top,
+                        "scale": (shot.scale * 1000.0).round() / 1000.0,
+                        "to_click": "a point (px, py) in the picture is on the screen at x = left + px * scale, y = top + py * scale",
+                    },
+                    "note": "the whole screen under the mouse; Halo's own window is left out",
+                }));
+            }
             worker::run(move |state| {
                 let window = win::target(args.window.as_deref())?;
                 if window.minimized {
@@ -482,7 +571,25 @@ impl Tool for Screen {
                         "note": "this window is minimized; bring it back with window (action restore or focus) first"
                     }));
                 }
-                screen::snapshot(state, &window, max)
+                let mut seen = screen::snapshot(state, &window, max)?;
+                if args.look {
+                    match shot::window_shot(window.hwnd) {
+                        Ok(shot) => {
+                            seen[PICTURE] = picture("image/png", crate::util::base64(&shot.png));
+                            // To click what the picture shows: click takes screen points.
+                            seen["picture"] = json!({
+                                "left": shot.left,
+                                "top": shot.top,
+                                "scale": (shot.scale * 1000.0).round() / 1000.0,
+                                "to_click": "a point (px, py) in the picture is on the screen at x = left + px * scale, \
+                                             y = top + py * scale: click with x and y. A control's reference is surer \
+                                             when it has one",
+                            });
+                        }
+                        Err(e) => seen["picture"] = json!(e.0),
+                    }
+                }
+                Ok(seen)
             })
             .await
         })

@@ -14,6 +14,7 @@ halo-core.workspace = true
 halo-gemini.workspace = true
 halo-protocol.workspace = true
 halo-tools.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

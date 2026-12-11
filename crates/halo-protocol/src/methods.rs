@@ -23,6 +23,8 @@ pub const DAEMON_SHUTDOWN: &str = "daemon.shutdown";
 pub const SESSION_SEND: &str = "session.send";
 /// `ApprovalParams` → `OkResult`. Answers an `approval_requested` event.
 pub const APPROVAL_RESPOND: &str = "approval.respond";
+/// `QuestionParams` → `OkResult`. Answers a `question_asked` event (Halo's `ask_user` tool).
+pub const QUESTION_ANSWER: &str = "question.answer";
 /// `CancelParams` → `OkResult`. Stops a run.
 pub const RUN_CANCEL: &str = "run.cancel";
 /// no params → `CostSummary`.
@@ -33,6 +35,14 @@ pub const KEY_STATUS: &str = "key.status";
 pub const SESSION_LIST: &str = "session.list";
 /// `TranscriptParams` → `Transcript`: a conversation's events, to redraw it (HUD reopened…).
 pub const SESSION_TRANSCRIPT: &str = "session.transcript";
+/// `TranscriptParams` → `OkResult`: removes a conversation from the list (not while it runs).
+pub const SESSION_DELETE: &str = "session.delete";
+
+/// no params → `ToolList`: the tools other programs may use through Halo (its MCP server).
+pub const TOOLS_LIST: &str = "tools.list";
+/// `ToolCallParams` → `ToolCallResult`. Runs one of those tools, shown in Halo's window and under
+/// its safety rules (it may wait for the user's approval). Answers when the tool is done.
+pub const TOOLS_CALL: &str = "tools.call";
 
 /// Notification pushed to subscribed clients; params = `EventEnvelope`.
 pub const EVENT_NOTIFICATION: &str = "event";
@@ -89,6 +99,12 @@ pub struct SendParams {
     #[serde(default)]
     pub session_id: Option<String>,
     pub text: String,
+    /// The user said it out loud (the microphone) rather than typed it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spoken: bool,
+    /// Files on this PC attached to the message (full paths).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,6 +117,13 @@ pub struct SendResult {
 pub struct ApprovalParams {
     pub approval_id: String,
     pub approve: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestionParams {
+    pub question_id: String,
+    /// One of the offered options, or the user's own words.
+    pub answer: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,7 +174,7 @@ pub struct SessionInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionList {
-    /// Newest first. Only conversations since the daemon started.
+    /// Newest first. Kept on disk, so older conversations are listed after a restart too.
     pub sessions: Vec<SessionInfo>,
 }
 
@@ -169,4 +192,31 @@ pub struct Transcript {
     /// Sequence number of the last event the daemon had emitted when this was taken: live events
     /// with a greater `seq` come after it.
     pub last_seq: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolInfo {
+    pub name: String,
+    pub description: String,
+    /// JSON Schema of the arguments.
+    pub schema: serde_json::Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolList {
+    pub tools: Vec<ToolInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolCallParams {
+    pub name: String,
+    #[serde(default)]
+    pub args: serde_json::Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolCallResult {
+    pub ok: bool,
+    /// The tool's result, or `{"error": "…"}` when it failed or was refused.
+    pub output: serde_json::Value,
 }

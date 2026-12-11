@@ -7,6 +7,7 @@ pub mod config;
 pub mod error;
 pub mod fs;
 pub mod hotkey;
+pub mod keys;
 pub mod paths;
 pub mod secrets;
 pub mod time;

@@ -25,14 +25,29 @@ pub enum Event {
         run_id: String,
         session_id: String,
         model: String,
-        /// The user's message.
+        /// The user's message (for another agent's calls, a line saying who is using Halo).
         text: String,
+        /// Another program using Halo's tools through MCP ("Claude Code"); `None` for the user's own
+        /// messages.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client: Option<String>,
+        /// The names of the files attached to the message.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<String>,
     },
     /// Gemini is rate-limited or busy; Halo waits and tries again.
     GeminiWaiting {
         run_id: String,
         attempt: u32,
         delay_ms: u64,
+        reason: String,
+    },
+    /// The run goes on with another model (`gemini.fallback_models`) because the one it used is
+    /// busy or out of quota.
+    ModelChanged {
+        run_id: String,
+        model: String,
+        /// Gemini's answer that made Halo leave the previous model.
         reason: String,
     },
     /// More of the answer, as it streams in.
@@ -62,6 +77,22 @@ pub enum Event {
         run_id: String,
         approval_id: String,
         approved: bool,
+    },
+    /// Halo asks the user something and waits (its `ask_user` tool): a question with a few short
+    /// answers to pick from; the user may also answer in their own words. Answer with
+    /// `question.answer`.
+    QuestionAsked {
+        run_id: String,
+        question_id: String,
+        call_id: String,
+        question: String,
+        options: Vec<String>,
+    },
+    QuestionAnswered {
+        run_id: String,
+        question_id: String,
+        /// `None` when the run stopped before an answer came.
+        answer: Option<String>,
     },
     ToolCallFinished {
         run_id: String,
@@ -138,10 +169,13 @@ impl Event {
         match self {
             Self::RunStarted { run_id, .. }
             | Self::GeminiWaiting { run_id, .. }
+            | Self::ModelChanged { run_id, .. }
             | Self::TextDelta { run_id, .. }
             | Self::ToolCallStarted { run_id, .. }
             | Self::ApprovalRequested { run_id, .. }
             | Self::ApprovalResolved { run_id, .. }
+            | Self::QuestionAsked { run_id, .. }
+            | Self::QuestionAnswered { run_id, .. }
             | Self::ToolCallFinished { run_id, .. }
             | Self::RunFinished { run_id, .. } => Some(run_id),
             _ => None,

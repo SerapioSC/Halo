@@ -1,5 +1,6 @@
-//! The Halo daemon as a library, so the gateway can be started in tests without a tray or a
-//! second process. `main.rs` adds the process concerns: single instance, logs, tray, Ctrl+C.
+//! Halo's brain as a library: the agent behind a local gateway (WebSocket on 127.0.0.1) that the
+//! window and the CLI talk to. The app (`Halo.exe`) starts it in its own process and stops it when
+//! its window closes; tests start it directly.
 
 pub mod events;
 pub mod gateway;
@@ -7,13 +8,6 @@ pub mod instance;
 pub mod logging;
 pub mod shutdown;
 pub mod transcripts;
-
-#[cfg(windows)]
-pub mod autostart;
-#[cfg(windows)]
-pub mod hud;
-#[cfg(windows)]
-pub mod tray;
 
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
@@ -24,7 +18,7 @@ use anyhow::Context;
 use halo_agent::{Agent, AgentOptions, KeyProvider};
 use halo_core::{ConfigStore, Paths};
 use halo_protocol::{Event, GatewayInfo, PROTOCOL_VERSION};
-use halo_tools::{Registry, ToolCx};
+use halo_tools::{Registry, Tool, ToolCx, Workbench};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
@@ -36,6 +30,15 @@ pub use shutdown::Shutdown;
 pub struct DaemonOptions {
     pub gemini_base_url: String,
     pub gemini_key: KeyProvider,
+    /// Tools besides the built-in ones (the app adds its browser).
+    pub extra_tools: Vec<Arc<dyn Tool>>,
+    /// Where research helpers work (the app's browser); `None`: no `research` tool.
+    pub workbench: Option<Arc<dyn Workbench>>,
+    /// Use the Obsidian vault (`[memory]` in the config) as Halo's long memory. Off by default, so
+    /// tests never write into a real vault; the app turns it on.
+    pub memory: bool,
+    /// Starts Halo at a reminder's time when it is closed (the installed app's); `None`: no wake-ups.
+    pub waker: Option<Arc<dyn halo_agent::reminders::Waker>>,
 }
 
 impl Default for DaemonOptions {
@@ -43,6 +46,32 @@ impl Default for DaemonOptions {
         Self {
             gemini_base_url: halo_gemini::DEFAULT_BASE_URL.into(),
             gemini_key: Arc::new(|| halo_core::secrets::gemini_key().map(|found| found.map(|(key, _)| key))),
+            extra_tools: Vec::new(),
+            workbench: None,
+            memory: false,
+            waker: None,
+        }
+    }
+}
+
+impl DaemonOptions {
+    /// The default, except in debug builds with `HALO_DEV_GEMINI_URL` set: then Halo talks to a fake
+    /// Gemini at that address (to work on the window without spending tokens). The real key is never
+    /// sent there.
+    pub fn from_env() -> Self {
+        match std::env::var("HALO_DEV_GEMINI_URL") {
+            Ok(url) if cfg!(debug_assertions) => {
+                tracing::warn!(%url, "using a fake Gemini (HALO_DEV_GEMINI_URL)");
+                Self {
+                    gemini_base_url: url,
+                    gemini_key: Arc::new(|| Ok(Some("dev-key-not-real".into()))),
+                    extra_tools: Vec::new(),
+                    workbench: None,
+                    memory: false,
+                    waker: None,
+                }
+            }
+            _ => Self::default(),
         }
     }
 }
@@ -76,11 +105,31 @@ pub async fn start_with(
         .with_context(|| format!("could not open the gateway on 127.0.0.1:{wanted_port}"))?;
     let port = listener.local_addr()?.port();
 
-    let events = EventBus::new();
+    let events = EventBus::saving_to(paths.data_dir().join("conversations"));
+    let mut tools = Registry::builtin();
+    for tool in options.extra_tools {
+        tools.add_shared(tool);
+    }
+    let vault = if options.memory {
+        let memory = config.get().memory.clone();
+        let root = halo_agent::memory::find(&memory.vault);
+        match halo_agent::memory::Vault::open(root.clone(), halo_agent::memory::local_clock()) {
+            Ok(vault) => {
+                tracing::info!(vault = %root.display(), "memory: the Obsidian vault");
+                Some(Arc::new(vault))
+            }
+            Err(e) => {
+                tracing::warn!(vault = %root.display(), error = %e, "memory: could not open the vault");
+                None
+            }
+        }
+    } else {
+        None
+    };
     let agent = Agent::new(AgentOptions {
         gemini_base_url: options.gemini_base_url,
         data_dir: paths.data_dir().to_path_buf(),
-        tools: Registry::builtin(),
+        tools,
         tool_cx: ToolCx::for_current_user(paths.data_dir().to_path_buf()),
         key: options.gemini_key,
         events: {
@@ -89,6 +138,9 @@ pub async fn start_with(
                 events.emit(event);
             })
         },
+        workbench: options.workbench,
+        vault,
+        waker: options.waker,
     })
     .context("could not set up the Gemini client")?;
 
@@ -122,6 +174,26 @@ pub async fn start_with(
             shutdown.wait().await;
             agent.cancel_all();
             events.emit(Event::ShuttingDown);
+        }
+    });
+
+    // Reminders, what is watched and the morning brief: wake-ups set again, then a look every few seconds. The first look waits a
+    // little, so a window opened by a reminder's wake-up is connected before it is said.
+    tokio::spawn({
+        let agent = agent.clone();
+        let state = state.clone();
+        let shutdown = shutdown.clone();
+        async move {
+            agent.resync_reminders();
+            let mut wait = Duration::from_secs(6);
+            loop {
+                tokio::select! {
+                    () = shutdown.wait() => break,
+                    () = tokio::time::sleep(wait) => {}
+                }
+                agent.tick(&state.settings(), halo_tools::system::idle_secs()).await;
+                wait = Duration::from_secs(10);
+            }
         }
     });
 

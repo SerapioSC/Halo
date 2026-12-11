@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/daemon", "apps/cli", "apps/hud"]
+members = ["crates/*", "apps/daemon", "apps/cli", "apps/halo"]
 
 [workspace.package]
 version = "0.1.0"
@@ -37,8 +37,7 @@ toml = "1.2.3"
 tracing = "0.1.44"
 tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
-tray-icon = "0.28.0"
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Credentials", "Win32_System_Console", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Credentials", "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 winreg = "0.56.0"
 
 [workspace.lints.rust]
@@ -48,8 +47,8 @@ unsafe_op_in_unsafe_fn = "deny"
 dbg_macro = "warn"
 todo = "warn"
 
-# Debug builds keep line tables for backtraces but no full debug info: with Tauri in the
-# workspace, full debug info made target\debug about 10 GB.
+# Debug builds keep line tables for backtraces but no full debug info: full debug info made
+# target\debug about 10 GB.
 [profile.dev]
 debug = "line-tables-only"
 

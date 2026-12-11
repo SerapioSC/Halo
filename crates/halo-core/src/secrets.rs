@@ -30,6 +30,9 @@ pub fn gemini_key() -> io::Result<Option<(String, KeySource)>> {
     Ok(imp::read(GEMINI_KEY_TARGET)?.map(|key| (key, KeySource::CredentialManager)))
 }
 
+/// Other keys (Claude, OpenAI, DeepSeek) live in Credential Manager too, under their own names.
+pub use imp::{delete, read, write};
+
 /// Stores the key in Credential Manager, replacing any previous one.
 pub fn set_gemini_key(key: &str) -> io::Result<()> {
     let key = key.trim();

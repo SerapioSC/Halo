@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="access_about">Deixa o Halo ver a tela e tocar, digitar e rolar por você, só quando você pede a ele (no PC ou no app). Mensagens e posts sempre pedem sua confirmação antes.</string>
+    <string name="talk">Falar com o Halo</string>
+    <string name="control">Controle do celular</string>
+</resources>

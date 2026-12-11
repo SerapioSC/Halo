@@ -4,11 +4,15 @@
 //! Every tool takes JSON arguments that are checked against a typed struct before anything runs
 //! (unknown or missing fields are refused), and returns JSON that goes back to the model.
 
+pub mod check;
+pub mod code;
 #[cfg(windows)]
 pub mod desktop;
 pub mod edit;
 pub mod files;
+pub mod git;
 pub mod journal;
+pub mod project;
 #[cfg(windows)]
 mod recycle;
 pub mod safety;
@@ -39,7 +43,7 @@ pub enum Tier {
     Write,
     /// Risky or reaches outside (run commands, delete, close apps, end processes, power).
     Danger,
-    /// Sends a message in the user's name (chat or mail apps): always asks.
+    /// Done in the user's name (a message in a chat or mail app, a commit, a push): always asks.
     Message,
     /// Never (wipe disks, delete Windows' own folders, turn off security).
     Forbidden,
@@ -135,6 +139,15 @@ impl From<std::io::Error> for ToolError {
 
 pub type ToolResult = Result<Value, ToolError>;
 
+/// A tool's output may carry one picture under this key (see [`picture`]); the agent sends it to
+/// the model with the result, as a picture, not as text.
+pub const PICTURE: &str = "_picture";
+
+/// The value for [`PICTURE`]: `data` is base64.
+pub fn picture(mime_type: &str, data: String) -> Value {
+    serde_json::json!({ "mime_type": mime_type, "data": data })
+}
+
 pub trait Tool: Send + Sync {
     /// `snake_case`, unique.
     fn name(&self) -> &'static str;
@@ -188,6 +201,10 @@ impl Registry {
         registry.add(edit::MovePath);
         registry.add(edit::DeletePath);
         registry.add(edit::Undo);
+        registry.add(code::EditFile);
+        registry.add(git::Git);
+        registry.add(check::RunCheck);
+        registry.add(project::Project);
         registry.add(shell::RunShell);
         #[cfg(windows)]
         {
@@ -202,13 +219,19 @@ impl Registry {
             registry.add(system::Processes);
             registry.add(system::Power);
             registry.add(system::Volume);
+            registry.add(system::Media);
             registry.add(system::Clipboard);
         }
         registry
     }
 
     pub fn add(&mut self, tool: impl Tool + 'static) {
-        self.tools.insert(tool.name(), Arc::new(tool));
+        self.add_shared(Arc::new(tool));
+    }
+
+    /// Adds a tool that lives outside this crate (the app's own browser, for one).
+    pub fn add_shared(&mut self, tool: Arc<dyn Tool>) {
+        self.tools.insert(tool.name(), tool);
     }
 
     pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
@@ -227,6 +250,19 @@ impl Registry {
     }
 }
 
+/// Where a helper agent works on its own (`research`): Halo's browser gives each helper a tab of
+/// its own in the background, with tools that act only there.
+pub trait Workbench: Send + Sync {
+    /// A fresh place for one helper.
+    fn open(&self) -> BoxFuture<'_, Result<Bench, ToolError>>;
+}
+
+/// One helper's place: its tools, and what puts the place away when the helper is done.
+pub struct Bench {
+    pub tools: Registry,
+    pub close: BoxFuture<'static, ()>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,16 +278,21 @@ mod tests {
                 "clipboard",
                 "copy_path",
                 "delete_path",
+                "edit_file",
                 "find_files",
+                "git",
                 "launch",
                 "list_dir",
                 "list_windows",
                 "make_dir",
+                "media",
                 "move_path",
                 "power",
                 "press_keys",
                 "processes",
+                "project",
                 "read_file",
+                "run_check",
                 "run_shell",
                 "screen",
                 "search_text",

@@ -34,9 +34,22 @@ impl Default for EventBus {
 }
 
 impl EventBus {
+    /// Conversations kept in memory only.
     pub fn new() -> Self {
         let (tx, _) = broadcast::channel(CAPACITY);
         Self { tx, state: Arc::default() }
+    }
+
+    /// Conversations saved in `dir` (and the ones saved there before, read back).
+    pub fn saving_to(dir: std::path::PathBuf) -> Self {
+        let (tx, _) = broadcast::channel(CAPACITY);
+        let state = State { seq: 0, transcripts: Transcripts::open(dir) };
+        Self { tx, state: Arc::new(Mutex::new(state)) }
+    }
+
+    /// Removes a conversation from the list (and from disk). `false` if unknown or running.
+    pub fn delete_session(&self, session_id: &str) -> bool {
+        self.state.lock().expect("event bus lock").transcripts.delete(session_id)
     }
 
     /// Publishes an event and returns its sequence number.
@@ -100,6 +113,8 @@ mod tests {
             session_id: "s".into(),
             model: "m".into(),
             text: "hi".into(),
+            client: None,
+            files: Vec::new(),
         });
         bus.emit(Event::TextDelta { run_id: "r".into(), text: "hello".into() });
         let transcript = bus.transcript("s").unwrap();

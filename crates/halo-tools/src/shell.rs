@@ -1,6 +1,7 @@
 //! `run_shell`: one PowerShell command, with a timeout. Risky ([`Tier::Danger`]); catastrophic
 //! commands are refused (see [`crate::safety::shell_tier`]).
 
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -65,58 +66,16 @@ impl Tool for RunShell {
             }
             let cwd = args.cwd.as_deref().map_or_else(|| cx.home.clone(), |c| resolve_path(c, &cx.home));
             let timeout = Duration::from_secs(args.timeout_secs.unwrap_or(60).clamp(1, 600));
-            // UTF-8 output whatever the console code page, and no progress bars in the output.
-            let script = format!(
-                "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; {}",
-                args.command
-            );
-
-            let mut command = tokio::process::Command::new("powershell.exe");
-            command
-                .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script])
-                .current_dir(&cwd)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                // Stopping the run (cancel, timeout) kills the command too.
-                .kill_on_drop(true);
-            #[cfg(windows)]
-            {
-                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-                command.creation_flags(CREATE_NO_WINDOW);
-            }
-
-            let mut child = command.spawn().map_err(|e| ToolError(format!("could not start PowerShell: {e}")))?;
-            let mut stdout = child.stdout.take().expect("piped stdout");
-            let mut stderr = child.stderr.take().expect("piped stderr");
-            let read_out = async {
-                let mut buf = Vec::new();
-                let _ = stdout.read_to_end(&mut buf).await;
-                buf
-            };
-            let read_err = async {
-                let mut buf = Vec::new();
-                let _ = stderr.read_to_end(&mut buf).await;
-                buf
-            };
-
-            let finished = tokio::time::timeout(timeout, async {
-                let (out, err, status) = tokio::join!(read_out, read_err, child.wait());
-                (out, err, status)
-            })
-            .await;
-
-            let Ok((out, err, status)) = finished else {
+            let Some(ran) = powershell(&args.command, &cwd, timeout).await? else {
                 return Ok(json!({
                     "timed_out": true,
                     "error": format!("the command did not finish within {} s and was stopped", timeout.as_secs()),
                 }));
             };
-            let status = status.map_err(|e| ToolError(format!("PowerShell failed: {e}")))?;
-            let (stdout, stdout_clipped) = clip(String::from_utf8_lossy(&out).trim_end(), MAX_OUTPUT_BYTES);
-            let (stderr, stderr_clipped) = clip(String::from_utf8_lossy(&err).trim_end(), MAX_OUTPUT_BYTES);
+            let (stdout, stdout_clipped) = clip(&ran.stdout, MAX_OUTPUT_BYTES);
+            let (stderr, stderr_clipped) = clip(&ran.stderr, MAX_OUTPUT_BYTES);
             Ok(json!({
-                "exit_code": status.code(),
+                "exit_code": ran.exit_code,
                 "stdout": stdout,
                 "stderr": stderr,
                 "clipped": stdout_clipped || stderr_clipped,
@@ -124,6 +83,78 @@ impl Tool for RunShell {
             }))
         })
     }
+}
+
+/// What a finished program left.
+pub(crate) struct Ran {
+    pub exit_code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Runs one PowerShell command in `cwd`, UTF-8 output whatever the console code page. `None` when
+/// it did not finish within `timeout` (it is stopped).
+pub(crate) async fn powershell(command: &str, cwd: &Path, timeout: Duration) -> Result<Option<Ran>, ToolError> {
+    // No progress bars in the output.
+    let script = format!(
+        "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; {command}"
+    );
+    run_program(
+        "powershell.exe",
+        &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script],
+        cwd,
+        &[],
+        timeout,
+    )
+    .await
+}
+
+/// Runs `program` with `args` (no shell in between) in `cwd`, with `env` added. `None` when it did
+/// not finish within `timeout` (it is stopped).
+pub(crate) async fn run_program(
+    program: &str,
+    args: &[&str],
+    cwd: &Path,
+    env: &[(&str, &str)],
+    timeout: Duration,
+) -> Result<Option<Ran>, ToolError> {
+    let mut command = tokio::process::Command::new(program);
+    command
+        .args(args)
+        .current_dir(cwd)
+        .envs(env.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        // Stopping the run (cancel, timeout) kills the command too.
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let mut child = command.spawn().map_err(|e| ToolError(format!("could not start {program}: {e}")))?;
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let mut stderr = child.stderr.take().expect("piped stderr");
+    let read_out = async {
+        let mut buf = Vec::new();
+        let _ = stdout.read_to_end(&mut buf).await;
+        buf
+    };
+    let read_err = async {
+        let mut buf = Vec::new();
+        let _ = stderr.read_to_end(&mut buf).await;
+        buf
+    };
+    let finished = tokio::time::timeout(timeout, async { tokio::join!(read_out, read_err, child.wait()) }).await;
+    let Ok((out, err, status)) = finished else { return Ok(None) };
+    let status = status.map_err(|e| ToolError(format!("{program} failed: {e}")))?;
+    Ok(Some(Ran {
+        exit_code: status.code(),
+        stdout: String::from_utf8_lossy(&out).trim_end().to_string(),
+        stderr: String::from_utf8_lossy(&err).trim_end().to_string(),
+    }))
 }
 
 #[cfg(all(test, windows))]

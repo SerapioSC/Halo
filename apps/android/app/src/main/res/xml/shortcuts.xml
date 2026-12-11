@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hold the Halo icon: these show up. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="talk"
+        android:shortcutShortLabel="@string/talk">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="dev.halo.app.VoiceActivity"
+            android:targetPackage="dev.halo.app" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="control"
+        android:shortcutShortLabel="@string/control">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="dev.halo.app.SetupActivity"
+            android:targetPackage="dev.halo.app" />
+    </shortcut>
+</shortcuts>

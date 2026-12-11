@@ -1,0 +1,74 @@
+[package]
+name = "halo-app"
+description = "Halo: the app. One window (egui) with Halo's brain inside the same process."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "Halo"
+path = "src/main.rs"
+
+[build-dependencies]
+halo-build.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+cpal = "0.18.2"
+dirs.workspace = true
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "clipboard", "accesskit"] }
+egui_commonmark = { version = "0.27.0", default-features = false }
+futures-util.workspace = true
+getrandom.workspace = true
+halo-agent.workspace = true
+halo-client.workspace = true
+halo-core.workspace = true
+halo-daemon = { path = "../daemon" }
+halo-gemini.workspace = true
+halo-protocol.workspace = true
+halo-tools.workspace = true
+# Already in the build through eframe; decodes the sites' icons for the tabs.
+image = { version = "0.25", default-features = false, features = ["png"] }
+qrcode = { version = "0.15.0", default-features = false }
+# Notices on the phone (Web Push: RFC 8291 encryption, RFC 8292 signing).
+aes-gcm = "0.10.3"
+base64 = "0.22.1"
+hkdf = "0.12.4"
+p256 = { version = "0.13.2", default-features = false, features = ["ecdh", "ecdsa", "std"] }
+sha2 = "0.10.9"
+reqwest.workspace = true
+raw-window-handle = "0.6.2"
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["io-std"] }
+tokio-tungstenite = { workspace = true, features = ["native-tls"] }
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39.1"
+windows = { version = "0.62.2", features = [
+    "Foundation",
+    "Globalization",
+    "Media_SpeechRecognition",
+    "Storage",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = "0.62.2"
+windows-sys.workspace = true
+winreg.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

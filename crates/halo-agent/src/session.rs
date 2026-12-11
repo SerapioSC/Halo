@@ -4,7 +4,7 @@
 
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use halo_gemini::Content;
@@ -23,9 +23,50 @@ impl Session {
         Self { id, history: Vec::new(), log }
     }
 
-    /// Adds a turn to the history and the log.
+    /// A conversation from its log, to go on with it after Halo restarted. `None` when there is no
+    /// log for `id` (or `id` is not a session id).
+    pub fn load(id: &str, dir: &Path) -> Option<Self> {
+        if !valid_id(id) {
+            return None;
+        }
+        let path = dir.join(format!("{id}.jsonl"));
+        let text = std::fs::read_to_string(&path).ok()?;
+        let mut history = Vec::new();
+        for line in text.lines() {
+            let Ok(record) = serde_json::from_str::<Value>(line) else { continue };
+            match record["kind"].as_str() {
+                Some("content") => {
+                    if let Ok(content) = serde_json::from_value::<Content>(record["content"].clone()) {
+                        history.push(content);
+                    }
+                }
+                Some("dropped_message") => {
+                    history.pop();
+                }
+                _ => {}
+            }
+        }
+        let mut session = Self { id: id.to_string(), history, log: Some(path) };
+        session.settle("Halo was closed during this request");
+        Some(session)
+    }
+
+    /// Leaves a history that ended mid-run (Halo closed) valid for the next request.
+    fn settle(&mut self, reason: &str) {
+        let Some(last) = self.history.last() else { return };
+        if last.role == "user" && last.parts.iter().all(|p| p.function_response.is_none()) {
+            // A message never answered: dropped, as a stopped run does.
+            self.history.pop();
+            self.record("dropped_message", json!({"reason": reason}));
+        } else {
+            self.repair(0, reason);
+        }
+    }
+
+    /// Adds a turn to the history and the log (pictures stay out of the log: they are big, and a
+    /// conversation taken up again later does not need to see them).
     pub fn push(&mut self, content: Content) {
-        self.record("content", json!({"content": &content}));
+        self.record("content", json!({"content": crate::context::without_pictures(&content)}));
         self.history.push(content);
     }
 
@@ -68,6 +109,7 @@ impl Session {
                         name: call.name.clone(),
                         id: call.id.clone(),
                         response: json!({"error": reason}),
+                        parts: Vec::new(),
                     })
                 })
                 .collect();
@@ -79,6 +121,11 @@ impl Session {
             self.push(Content::model(vec![halo_gemini::Part::text(format!("[Halo stopped this request: {reason}]"))]));
         }
     }
+}
+
+/// Session ids are made by Halo (`s-…`): letters, digits and dashes, nothing that leaves the folder.
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 #[cfg(test)]
@@ -100,6 +147,28 @@ mod tests {
         assert_eq!(lines[0]["content"]["parts"][0]["text"], "oi");
         assert_eq!(lines[1]["steps"], 1);
         assert!(lines[1]["at"].as_str().unwrap().ends_with('Z'));
+    }
+
+    #[test]
+    fn a_session_comes_back_from_its_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = Session::new("s-1".into(), Some(dir.path().to_path_buf()));
+        session.push(Content::user_text("oi"));
+        session.push(Content::model(vec![Part::text("olá")]));
+        session.push(Content::user_text("e agora?"));
+        session.repair(2, "cancelled");
+        session.push(Content::user_text("de novo"));
+        session.push(Content::model(vec![Part::text("pronto")]));
+        // Halo closed while answering this one.
+        session.push(Content::user_text("mais uma"));
+
+        let back = Session::load("s-1", dir.path()).unwrap();
+        let texts: Vec<String> = back.history.iter().map(Content::text).collect();
+        assert_eq!(texts, ["oi", "olá", "de novo", "pronto"]);
+        // Loading again gives the same (the drop was logged).
+        assert_eq!(Session::load("s-1", dir.path()).unwrap().history.len(), 4);
+        assert!(Session::load("s-2", dir.path()).is_none());
+        assert!(Session::load(r"..\x", dir.path()).is_none());
     }
 
     #[test]

@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
 use windows_sys::Win32::System::Threading::{
     AttachThreadInput, GetCurrentProcessId, GetCurrentThreadId, OpenProcess, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
@@ -18,12 +19,14 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEINPUT, MapVirtualKeyW, SendInput, VkKeyScanW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, EnumWindows, GA_ROOT, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetWindowLongPtrW,
-    GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
-    IsZoomed, PostMessageW, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOZORDER, SetCursorPos,
-    SetForegroundWindow, SetWindowPos, ShowWindow, WM_CLOSE, WS_EX_TOOLWINDOW, WindowFromPoint,
+    BringWindowToTop, EnumWindows, GA_ROOT, GUITHREADINFO, GWL_EXSTYLE, GetAncestor, GetCursorPos, GetForegroundWindow,
+    GetGUIThreadInfo, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+    IsIconic, IsWindow, IsWindowVisible, IsZoomed, PostMessageW, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SWP_NOACTIVATE,
+    SWP_NOZORDER, SetCursorPos, SetForegroundWindow, SetWindowPos, ShowWindow, WM_CLOSE, WS_EX_TOOLWINDOW,
+    WindowFromPoint,
 };
 
+use super::cursor::{self, Action as CursorAction, Pointer as CursorPointer};
 use crate::ToolError;
 
 /// A top-level window, as the tools report it.
@@ -68,10 +71,10 @@ impl WinInfo {
     }
 }
 
-/// Processes whose windows the tools never touch: Halo's own.
+/// Processes whose windows the tools never touch: Halo's own (this process, or another `Halo.exe`).
 fn is_halo(process: &str, pid: u32) -> bool {
     // SAFETY: no arguments.
-    pid == unsafe { GetCurrentProcessId() } || process.eq_ignore_ascii_case("halo-hud.exe")
+    pid == unsafe { GetCurrentProcessId() } || process.eq_ignore_ascii_case("Halo.exe")
 }
 
 fn text_of(hwnd: HWND) -> String {
@@ -160,6 +163,29 @@ pub fn top_windows() -> Vec<WinInfo> {
         EnumWindows(Some(collect), (&raw mut handles) as LPARAM);
     }
     handles.into_iter().filter_map(info).filter(|w| !is_halo(&w.process, w.pid)).collect()
+}
+
+/// The main window of process `pid` (a visible top-level window with a title), Halo's own included:
+/// for a picture of a Halo preview. `None` while it has none.
+pub fn window_of(pid: u32) -> Option<isize> {
+    unsafe extern "system" fn collect(h: HWND, list: LPARAM) -> windows_sys::core::BOOL {
+        if is_listed(h) {
+            // SAFETY: `list` is the Vec passed to EnumWindows below, alive for the whole call.
+            unsafe { (*(list as *mut Vec<isize>)).push(h as isize) };
+        }
+        1
+    }
+    let mut handles: Vec<isize> = Vec::new();
+    // SAFETY: the callback only touches `handles` while EnumWindows runs; the query is plain.
+    unsafe {
+        EnumWindows(Some(collect), (&raw mut handles) as LPARAM);
+    }
+    handles.into_iter().find(|&h| {
+        let mut owner = 0;
+        // SAFETY: a plain query on a window handle from EnumWindows.
+        unsafe { GetWindowThreadProcessId(h as HWND, &mut owner) };
+        owner == pid
+    })
 }
 
 /// The window keys and text go to when no window is named: the foreground one, or, when that is
@@ -411,6 +437,7 @@ fn scan_code(vk: u16) -> u16 {
 
 /// Presses a combo: every key down in order, then up in reverse.
 pub fn press(keys: &[Key]) -> Result<(), ToolError> {
+    cursor::stay_at(cursor_position(), CursorAction::Key, CursorPointer::Arrow);
     let flags = |k: &Key| if k.extended { KEYEVENTF_EXTENDEDKEY } else { 0 };
     let mut inputs: Vec<INPUT> = keys.iter().map(|k| key_input(k.vk, scan_code(k.vk), flags(k))).collect();
     inputs.extend(keys.iter().rev().map(|k| key_input(k.vk, scan_code(k.vk), flags(k) | KEYEVENTF_KEYUP)));
@@ -435,6 +462,21 @@ fn focus_moved(target: &WinInfo, done: usize) -> ToolError {
 /// them) drop some or repeat the last one, above all right after Enter. Checks every few
 /// characters that the focus is still there.
 pub fn type_text(text: &str, target: &WinInfo) -> Result<(), ToolError> {
+    // Halo's cursor flies to where the text goes (the caret; the window's middle if the app has
+    // none) and arrives before the first letter. If it is already there (it just clicked the
+    // field), it stays.
+    let (left, top, right, bottom) = target.rect;
+    let at = caret_position().unwrap_or([(left + right) / 2, (top + bottom) / 2]);
+    let already = cursor::frame().is_some_and(|frame| {
+        let [x, y] = frame.position(std::time::Instant::now());
+        (x - at[0] as f32).hypot(y - at[1] as f32) < 40.0
+    });
+    if already || !cursor::overlay_ready() {
+        cursor::stay_at(at, CursorAction::Type, CursorPointer::Text);
+    } else {
+        let glide = cursor::move_to(cursor_position(), at, CursorAction::Type, CursorPointer::Text);
+        std::thread::sleep(glide);
+    }
     for (typed, ch) in text.chars().filter(|&c| c != '\r').enumerate() {
         if typed % 8 == 0 && !still_in(target) {
             return Err(focus_moved(target, typed));
@@ -445,7 +487,7 @@ pub fn type_text(text: &str, target: &WinInfo) -> Result<(), ToolError> {
                 let vk = if ch == '\n' { 0x0D } else { 0x09 };
                 inputs.push(key_input(vk, scan_code(vk), 0));
                 inputs.push(key_input(vk, scan_code(vk), KEYEVENTF_KEYUP));
-                Duration::from_millis(40)
+                Duration::from_millis(160)
             }
             _ => {
                 let mut units = [0u16; 2];
@@ -453,13 +495,41 @@ pub fn type_text(text: &str, target: &WinInfo) -> Result<(), ToolError> {
                     inputs.push(key_input(0, unit, KEYEVENTF_UNICODE));
                     inputs.push(key_input(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
                 }
-                Duration::from_millis(6)
+                Duration::from_millis(100)
             }
         };
         send(&inputs)?;
-        std::thread::sleep(pause);
+        // A moment for the app to draw the character, then Halo's cursor shows it and moves on to
+        // where the caret went.
+        let shown = Duration::from_millis(65);
+        std::thread::sleep(shown);
+        cursor::typed(ch, caret_position());
+        std::thread::sleep(pause.saturating_sub(shown));
+    }
+    if let Some(caret) = caret_position() {
+        cursor::follow(caret);
     }
     Ok(())
+}
+
+/// Where the text caret of the app in front is, in desktop pixels (its middle, on the left edge).
+/// Apps that draw their own caret without telling Windows have none.
+pub fn caret_position() -> Option<[i32; 2]> {
+    // SAFETY: plain queries; `info` is sized and writable, `point` lives across the call.
+    unsafe {
+        let thread = GetWindowThreadProcessId(GetForegroundWindow(), std::ptr::null_mut());
+        let mut info: GUITHREADINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+        if thread == 0 || GetGUIThreadInfo(thread, &mut info) == 0 || info.hwndCaret.is_null() {
+            return None;
+        }
+        let caret = info.rcCaret;
+        if caret.bottom <= caret.top {
+            return None;
+        }
+        let mut point = POINT { x: caret.left, y: (caret.top + caret.bottom) / 2 };
+        (ClientToScreen(info.hwndCaret, &mut point) != 0).then_some([point.x, point.y])
+    }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
@@ -470,6 +540,16 @@ pub enum Button {
 
 /// Moves the pointer to `(x, y)` and clicks (`count` times).
 pub fn click_at(x: i32, y: i32, button: Button, count: u32) -> Result<(), ToolError> {
+    click_at_pointer(x, y, button, count, CursorPointer::Arrow)
+}
+
+/// Moves and clicks with the pointer shape used by the target control.
+pub fn click_at_pointer(x: i32, y: i32, button: Button, count: u32, pointer: CursorPointer) -> Result<(), ToolError> {
+    let action = if count > 1 { CursorAction::DoubleClick } else { CursorAction::Click };
+    let duration = cursor::move_to(cursor_position(), [x, y], action, pointer);
+    if cursor::overlay_ready() {
+        std::thread::sleep(duration);
+    }
     // SAFETY: plain call.
     if unsafe { SetCursorPos(x, y) } == 0 {
         return Err(ToolError(format!("could not move the pointer to {x},{y}")));
@@ -484,14 +564,28 @@ pub fn click_at(x: i32, y: i32, button: Button, count: u32) -> Result<(), ToolEr
         send(&[mouse_input(down, 0), mouse_input(up, 0)])?;
         std::thread::sleep(Duration::from_millis(40));
     }
+    cursor::ping();
     Ok(())
 }
 
 /// Scrolls the wheel at `(x, y)`: positive `notches` scroll up.
 pub fn scroll_at(x: i32, y: i32, notches: i32) -> Result<(), ToolError> {
+    let duration = cursor::move_to(cursor_position(), [x, y], CursorAction::Scroll, CursorPointer::Arrow);
+    if cursor::overlay_ready() {
+        std::thread::sleep(duration);
+    }
     // SAFETY: plain call.
     unsafe { SetCursorPos(x, y) };
-    send(&[mouse_input(MOUSEEVENTF_WHEEL, notches * 120)])
+    let result = send(&[mouse_input(MOUSEEVENTF_WHEEL, notches * 120)]);
+    cursor::ping();
+    result
+}
+
+/// The real pointer position in physical desktop pixels.
+pub fn cursor_position() -> [i32; 2] {
+    let mut point = POINT { x: 0, y: 0 };
+    // SAFETY: the pointer is writable and lives across the call.
+    if unsafe { GetCursorPos(&mut point) } != 0 { [point.x, point.y] } else { [0, 0] }
 }
 
 #[cfg(test)]
@@ -513,7 +607,7 @@ mod tests {
     fn lists_windows_without_halo() {
         for window in top_windows() {
             assert!(!window.title.is_empty());
-            assert!(!window.process.eq_ignore_ascii_case("halo-hud.exe"));
+            assert!(!window.process.eq_ignore_ascii_case("Halo.exe"));
         }
     }
 }

@@ -18,11 +18,20 @@ pub const DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com";
 /// A stream that sends nothing for this long is treated as dead.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 
+/// An API error in words: another provider's message already starts with its name ("Claude: …").
+fn api_text(status: u16, code: &str, message: &str) -> String {
+    match message.split_once(": ") {
+        Some((name, rest)) if ["Claude", "OpenAI", "DeepSeek"].contains(&name) => {
+            format!("{name} answered {status} {code}: {rest}")
+        }
+        _ => format!("Gemini answered {status} {code}: {message}"),
+    }
+}
 #[derive(Debug, thiserror::Error)]
 pub enum GeminiError {
     #[error("could not reach Gemini: {0}")]
     Network(String),
-    #[error("Gemini answered {status} {code}: {message}")]
+    #[error("{}", api_text(*.status, .code, .message))]
     Api { status: u16, code: String, message: String, retry_after: Option<Duration> },
     #[error("Gemini sent something Halo could not read: {0}")]
     Decode(String),
@@ -53,8 +62,10 @@ impl GeminiError {
 
 #[derive(Debug, Clone)]
 pub struct GeminiClient {
-    http: reqwest::Client,
-    base_url: String,
+    pub(crate) http: reqwest::Client,
+    pub(crate) base_url: String,
+    /// The longest wait for Gemini to start answering, or for more of the answer.
+    wait: Duration,
 }
 
 impl GeminiClient {
@@ -65,7 +76,7 @@ impl GeminiClient {
             .user_agent(concat!("halo/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| GeminiError::Network(e.to_string()))?;
-        Ok(Self { http, base_url: base_url.into().trim_end_matches('/').to_string() })
+        Ok(Self { http, base_url: base_url.into().trim_end_matches('/').to_string(), wait: IDLE_TIMEOUT })
     }
 
     /// Starts a streamed answer. Errors before the first byte (bad key, rate limit…) come back here;
@@ -80,16 +91,23 @@ impl GeminiClient {
             return Err(GeminiError::BadModel(model.to_string()));
         }
         let url = format!("{}/v1beta/models/{model}:streamGenerateContent?alt=sse", self.base_url);
-        let body = serde_json::to_vec(request).map_err(|e| GeminiError::Decode(e.to_string()))?;
+        // Parts another provider left in the conversation (Claude's thinking) mean nothing here.
+        let clean = crate::providers::strip_foreign(request);
+        let body =
+            serde_json::to_vec(clean.as_ref().unwrap_or(request)).map_err(|e| GeminiError::Decode(e.to_string()))?;
 
-        let response = self
+        let send = self
             .http
             .post(url)
             .header("x-goog-api-key", api_key)
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body)
-            .send()
+            .send();
+        // A busy Gemini sometimes takes the request and never answers: without this the run would
+        // wait forever. Timing out is retried like a network error (or another model is tried).
+        let response = tokio::time::timeout(self.wait, send)
             .await
+            .map_err(|_| GeminiError::Idle(self.wait.as_secs()))?
             .map_err(|e| GeminiError::Network(e.without_url().to_string()))?;
 
         let status = response.status();
@@ -105,7 +123,40 @@ impl GeminiClient {
         }
 
         let bytes = response.bytes_stream().map(|chunk| chunk.map(|b| b.to_vec())).boxed();
-        Ok(ResponseStream { bytes, decoder: SseDecoder::default(), ready: VecDeque::new(), done: false })
+        Ok(ResponseStream {
+            bytes,
+            decoder: SseDecoder::default(),
+            ready: VecDeque::new(),
+            done: false,
+            wait: self.wait,
+            whole: None,
+        })
+    }
+
+    /// One answer from another provider (Claude, OpenAI, DeepSeek), read like a Gemini stream.
+    /// `model_id` names the key (for the meter); `model` is the provider's model.
+    pub async fn stream_other(
+        &self,
+        provider: halo_core::keys::Provider,
+        key: &str,
+        model_id: &str,
+        model: &str,
+        request: &GenerateContentRequest,
+    ) -> Result<ResponseStream, GeminiError> {
+        let answer = crate::providers::generate(&self.http, provider, key, model_id, model, request).await?;
+        Ok(ResponseStream {
+            bytes: futures_util::stream::empty().boxed(),
+            decoder: SseDecoder::default(),
+            ready: VecDeque::new(),
+            done: true,
+            wait: self.wait,
+            whole: Some(answer),
+        })
+    }
+
+    /// The HTTP client, for the providers' other calls (telling a key's provider, balances).
+    pub fn http(&self) -> &reqwest::Client {
+        &self.http
     }
 }
 
@@ -115,10 +166,16 @@ pub struct ResponseStream {
     decoder: SseDecoder,
     ready: VecDeque<String>,
     done: bool,
+    wait: Duration,
+    /// A whole answer from another provider, given at once.
+    whole: Option<GenerateContentResponse>,
 }
 
 impl ResponseStream {
     pub async fn next(&mut self) -> Option<Result<GenerateContentResponse, GeminiError>> {
+        if let Some(answer) = self.whole.take() {
+            return Some(Ok(answer));
+        }
         loop {
             if let Some(data) = self.ready.pop_front() {
                 return Some(parse_chunk(&data));
@@ -126,10 +183,10 @@ impl ResponseStream {
             if self.done {
                 return None;
             }
-            match tokio::time::timeout(IDLE_TIMEOUT, self.bytes.next()).await {
+            match tokio::time::timeout(self.wait, self.bytes.next()).await {
                 Err(_) => {
                     self.done = true;
-                    return Some(Err(GeminiError::Idle(IDLE_TIMEOUT.as_secs())));
+                    return Some(Err(GeminiError::Idle(self.wait.as_secs())));
                 }
                 Ok(None) => {
                     self.done = true;
@@ -155,7 +212,7 @@ fn parse_chunk(data: &str) -> Result<GenerateContentResponse, GeminiError> {
 
 /// Gemini errors look like `{"error": {"code": 429, "message": "…", "status": "RESOURCE_EXHAUSTED",
 /// "details": [...]}}`.
-fn api_error(status: u16, body: &str, retry_after: Option<Duration>) -> GeminiError {
+pub(crate) fn api_error(status: u16, body: &str, retry_after: Option<Duration>) -> GeminiError {
     match serde_json::from_str::<Value>(body).ok().as_ref().and_then(|v| v.get("error")) {
         Some(error) => error_from_value(error, status, retry_after),
         None => {
@@ -233,6 +290,24 @@ mod tests {
         assert_eq!(second.candidates[0].finish_reason.as_deref(), Some("STOP"));
         assert_eq!(second.usage_metadata.unwrap().prompt_token_count, 5);
         assert!(stream.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_gemini_that_never_answers_is_given_up_on() {
+        // Takes the request and says nothing.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((socket, _)) = listener.accept().await {
+                held.push(socket);
+            }
+        });
+        let mut client = GeminiClient::new(format!("http://{address}")).unwrap();
+        client.wait = Duration::from_millis(300);
+        let error = client.stream("k", "gemini-3.8-flash", &request()).await.err().unwrap();
+        assert!(matches!(error, GeminiError::Idle(_)), "{error:?}");
+        assert!(error.is_retryable());
     }
 
     #[tokio::test]

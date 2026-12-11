@@ -6,10 +6,14 @@
 //! - declare tools and read function calls (with ids) from the answer,
 //! - keep model parts byte-for-byte, thought signatures included ([`types::append_part`]),
 //! - tell retryable errors (429, 503…) from fatal ones, with Gemini's suggested delay,
-//! - estimate what each answer cost ([`pricing`]).
+//! - estimate what each answer cost ([`pricing`]),
+//! - speak a text out loud ([GeminiClient::speech]),
+//! - and answer with Claude, OpenAI or DeepSeek instead, behind the same types ([providers]).
 
 pub mod client;
 pub mod pricing;
+pub mod providers;
+pub mod speech;
 pub mod sse;
 pub mod types;
 

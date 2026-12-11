@@ -20,7 +20,8 @@ use futures_util::{SinkExt, StreamExt};
 use halo_core::Paths;
 use halo_protocol::methods::{
     self, ApprovalParams, AuthParams, AuthResult, CancelParams, CostSummary, DaemonInfo, KeyStatus, OkResult,
-    PingResult, SendParams, SendResult, SessionList, SubscribeResult, Transcript, TranscriptParams,
+    PingResult, QuestionParams, SendParams, SendResult, SessionList, SubscribeResult, ToolCallParams, ToolCallResult,
+    ToolList, Transcript, TranscriptParams,
 };
 
 use halo_protocol::{EventEnvelope, GatewayInfo, Request, RpcError, ServerMessage};
@@ -36,7 +37,7 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
-    #[error("the Halo daemon is not running (start it with `halo start`)")]
+    #[error("Halo is not running (open it, or start it without a window with `halo-cli start`)")]
     NotRunning,
     #[error("could not read {path}: {source}")]
     ReadGatewayFile { path: String, source: std::io::Error },
@@ -52,11 +53,11 @@ pub enum ClientError {
     Closed,
     #[error("the daemon did not answer in time")]
     Timeout,
-    #[error("{0} not found; build it with `cargo build -p halo-daemon`")]
+    #[error("{0} not found; build it with `cargo build -p halo-app`")]
     DaemonMissing(String),
     #[error("could not start {path}: {source}")]
     Spawn { path: String, source: std::io::Error },
-    #[error("the daemon did not come up within 10 s; see `halo logs`")]
+    #[error("Halo did not come up within 10 s; see `halo-cli logs`")]
     StartTimeout,
 }
 
@@ -151,6 +152,16 @@ impl Client {
 
     /// Calls `method` and decodes its result.
     pub async fn call<P: Serialize, R: DeserializeOwned>(&self, method: &str, params: P) -> Result<R> {
+        self.call_within(method, params, CALL_TIMEOUT).await
+    }
+
+    /// [`Client::call`], waiting up to `timeout` for the answer.
+    pub async fn call_within<P: Serialize, R: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: P,
+        timeout: Duration,
+    ) -> Result<R> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let params = serde_json::to_value(params).map_err(|e| ClientError::Protocol(e.to_string()))?;
         let text = serde_json::to_string(&Request::new(id, method, params))
@@ -163,7 +174,7 @@ impl Client {
             return Err(ClientError::Closed);
         }
 
-        let outcome = tokio::time::timeout(CALL_TIMEOUT, rx).await;
+        let outcome = tokio::time::timeout(timeout, rx).await;
         let value = match outcome {
             Err(_) => {
                 self.pending.lock().expect("pending lock").remove(&id);
@@ -195,12 +206,37 @@ impl Client {
 
     /// Sends a message to the agent. Subscribe first to see the run's events.
     pub async fn send(&self, session_id: Option<String>, text: &str) -> Result<SendResult> {
-        self.call(methods::SESSION_SEND, SendParams { session_id, text: text.to_string() }).await
+        self.send_as(session_id, text, false).await
+    }
+
+    /// Sends a message; `spoken` when the user said it out loud (the microphone).
+    pub async fn send_as(&self, session_id: Option<String>, text: &str, spoken: bool) -> Result<SendResult> {
+        self.send_with(session_id, text, spoken, Vec::new()).await
+    }
+
+    /// A message with files on this PC attached (full paths).
+    pub async fn send_with(
+        &self,
+        session_id: Option<String>,
+        text: &str,
+        spoken: bool,
+        attachments: Vec<String>,
+    ) -> Result<SendResult> {
+        self.call(methods::SESSION_SEND, SendParams { session_id, text: text.to_string(), spoken, attachments }).await
     }
 
     /// Answers an approval request.
     pub async fn respond_approval(&self, approval_id: &str, approve: bool) -> Result<OkResult> {
         self.call(methods::APPROVAL_RESPOND, ApprovalParams { approval_id: approval_id.to_string(), approve }).await
+    }
+
+    /// Answers one of Halo's questions (`ask_user`): one of the options, or the user's own words.
+    pub async fn answer_question(&self, question_id: &str, answer: &str) -> Result<OkResult> {
+        self.call(
+            methods::QUESTION_ANSWER,
+            QuestionParams { question_id: question_id.to_string(), answer: answer.to_string() },
+        )
+        .await
     }
 
     /// Stops a run.
@@ -224,6 +260,22 @@ impl Client {
     /// A conversation's events, to redraw it.
     pub async fn transcript(&self, session_id: &str) -> Result<Transcript> {
         self.call(methods::SESSION_TRANSCRIPT, TranscriptParams { session_id: session_id.to_string() }).await
+    }
+
+    /// Removes a conversation from the list.
+    pub async fn delete_session(&self, session_id: &str) -> Result<OkResult> {
+        self.call(methods::SESSION_DELETE, TranscriptParams { session_id: session_id.to_string() }).await
+    }
+
+    /// The tools other programs may use through Halo (its MCP server).
+    pub async fn tools(&self) -> Result<ToolList> {
+        self.call(methods::TOOLS_LIST, ()).await
+    }
+
+    /// Runs one of those tools, shown in Halo's window; it may wait for the user's approval, so it
+    /// waits up to `timeout`.
+    pub async fn call_tool(&self, name: &str, args: Value, timeout: Duration) -> Result<ToolCallResult> {
+        self.call_within(methods::TOOLS_CALL, ToolCallParams { name: name.to_string(), args }, timeout).await
     }
 
     /// Subscribes to daemon events. Can be called once per connection.

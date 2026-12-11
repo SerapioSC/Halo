@@ -43,11 +43,20 @@ const TABLE: &[Entry] = &[
     Entry { model: "gemini-4-hydrogen", from: ALWAYS, price: Price { input: 1.50, output: 7.50, cached_input: 0.075 } },
     Entry { model: "gemini-4-neon", from: ALWAYS, price: Price { input: 3.00, output: 15.00, cached_input: 0.15 } },
     Entry { model: "gemini-4-carbon", from: ALWAYS, price: Price { input: 4.00, output: 20.00, cached_input: 0.20 } },
+    // Claude (Anthropic's pricing, checked 2026-11-03).
+    Entry { model: "claude-fable-5-2", from: ALWAYS, price: Price { input: 8.00, output: 40.00, cached_input: 0.20 } },
+    Entry { model: "claude-opus-5-5", from: ALWAYS, price: Price { input: 4.00, output: 20.00, cached_input: 0.20 } },
+    Entry { model: "claude-opus-5", from: ALWAYS, price: Price { input: 5.00, output: 25.00, cached_input: 0.50 } },
+    Entry { model: "claude-sonnet-5-5", from: ALWAYS, price: Price { input: 2.00, output: 10.00, cached_input: 0.10 } },
+    Entry { model: "claude-sonnet-5", from: ALWAYS, price: Price { input: 2.00, output: 10.00, cached_input: 0.20 } },
+    Entry { model: "claude-haiku-5-5", from: ALWAYS, price: Price { input: 0.10, output: 0.50, cached_input: 0.01 } },
 ];
 
 /// The price of `model` on the day of `at`; `None` for a model Halo has no price for.
 pub fn price_for(model: &str, at: SystemTime) -> Option<Price> {
     let model = model.strip_prefix("models/").unwrap_or(model);
+    // A key's model (`anthropic:claude-opus-5-5#2`): its own name.
+    let model = halo_core::keys::parse_model_id(model).map_or(model, |(_, name, _)| name);
     let today = unix_secs(at).div_euclid(86_400);
     TABLE
         .iter()
@@ -82,6 +91,7 @@ mod tests {
         assert_eq!(price_for("models/gemini-3.8-flash", day(2027, 1, 1)), Some(FLASH_2027));
         assert_eq!(price_for("gemini-3.8-flash-lite", day(2026, 12, 8)), None);
         assert_eq!(price_for("unknown-model", day(2026, 12, 8)), None);
+        assert_eq!(price_for("anthropic:claude-opus-5-5#3", day(2026, 12, 8)).map(|p| p.output), Some(20.00));
     }
 
     #[test]

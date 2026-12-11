@@ -1,15 +1,20 @@
-//! Recent conversations as the events that drew them, so a client that opens later (the HUD is
-//! closed most of the time) can redraw a conversation exactly as a live client saw it.
+//! Conversations as the events that drew them, so a window that opens later can redraw any of
+//! them exactly as a live client saw it: the list of chats on the left of Halo's window.
 //!
-//! Kept in memory only, for the daemon's lifetime; the session logs on disk are the durable record.
+//! Each conversation is also written to `conversations\<id>.jsonl` (one `{"at", "event"}` per
+//! line) and read back when Halo starts, so the list survives restarts.
 
 use std::collections::{HashMap, VecDeque};
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
-use halo_protocol::Event;
 use halo_protocol::methods::SessionInfo;
+use halo_protocol::{Event, RunOutcome, TokenUsage};
+use serde_json::json;
 
-/// Conversations kept; the least recently used ones go first.
-const MAX_SESSIONS: usize = 50;
+/// Conversations kept; the least recently used ones go first (from memory, not from disk).
+const MAX_SESSIONS: usize = 300;
 /// Events kept per conversation (text deltas of a run are joined, so this is a lot of turns).
 const MAX_EVENTS: usize = 4000;
 /// Length of a conversation's title, in characters.
@@ -20,6 +25,8 @@ pub struct Transcripts {
     sessions: HashMap<String, Conversation>,
     /// Which conversation each run belongs to (only `run_started` carries the session id).
     run_session: HashMap<String, String>,
+    /// Where conversations are written; `None` keeps them in memory only.
+    dir: Option<PathBuf>,
 }
 
 struct Conversation {
@@ -28,6 +35,89 @@ struct Conversation {
 }
 
 impl Transcripts {
+    /// The conversations written in `dir` (the newest [`MAX_SESSIONS`]), and new ones written there.
+    pub fn open(dir: PathBuf) -> Self {
+        let mut transcripts = Self::default();
+        let mut files: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|e| e == "jsonl"))
+            .filter_map(|path| Some((path.metadata().ok()?.modified().ok()?, path)))
+            .collect();
+        files.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
+        for (_, path) in files.into_iter().take(MAX_SESSIONS).rev() {
+            transcripts.load(&path);
+        }
+        transcripts.dir = Some(dir);
+        transcripts
+    }
+
+    fn load(&mut self, path: &Path) {
+        let Ok(text) = std::fs::read_to_string(path) else { return };
+        for line in text.lines() {
+            let Ok(record) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+            let at_ms = record["at"].as_u64().unwrap_or(0);
+            if let Ok(event) = serde_json::from_value::<Event>(record["event"].clone()) {
+                self.record(at_ms, &event);
+            }
+        }
+        // A run that was going when Halo closed: it ended there.
+        let open: Vec<(String, String)> = self.run_session.drain().collect();
+        for (run_id, session_id) in open {
+            let at_ms = self.sessions.get(&session_id).map_or(0, |c| c.info.updated_ms);
+            let ended = Event::RunFinished {
+                run_id,
+                session_id,
+                outcome: RunOutcome::Cancelled,
+                message: Some("Halo was closed".into()),
+                steps: 0,
+                usage: TokenUsage::default(),
+                cost_usd: None,
+                today_usd: 0.0,
+            };
+            // `record` needs the run's conversation again to place the event.
+            if let Event::RunFinished { run_id, session_id, .. } = &ended {
+                self.run_session.insert(run_id.clone(), session_id.clone());
+            }
+            self.record(at_ms, &ended);
+        }
+    }
+
+    /// Forgets a conversation, here and on disk. `false` if it is unknown or still running.
+    pub fn delete(&mut self, session_id: &str) -> bool {
+        match self.sessions.get(session_id) {
+            Some(c) if !c.info.running => {}
+            _ => return false,
+        }
+        self.sessions.remove(session_id);
+        if let Some(path) = self.file(session_id) {
+            let _ = std::fs::remove_file(path);
+        }
+        true
+    }
+
+    fn file(&self, session_id: &str) -> Option<PathBuf> {
+        let safe =
+            !session_id.is_empty() && session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        let dir = self.dir.as_ref()?;
+        safe.then(|| dir.join(format!("{session_id}.jsonl")))
+    }
+
+    fn write(&self, session_id: &str, at_ms: u64, event: &Event) {
+        let Some(path) = self.file(session_id) else { return };
+        let line = format!("{}\n", json!({"at": at_ms, "event": event}));
+        let written = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| OpenOptions::new().create(true).append(true).open(&path))
+            .and_then(|mut file| file.write_all(line.as_bytes()));
+        if let Err(e) = written {
+            tracing::warn!("could not save the conversation {}: {e}", path.display());
+        }
+    }
+
     /// Adds an event; events that are not part of a run are ignored.
     pub fn record(&mut self, at_ms: u64, event: &Event) {
         let session_id = match event {
@@ -56,6 +146,9 @@ impl Transcripts {
             },
         };
 
+        if self.sessions.contains_key(&session_id) {
+            self.write(&session_id, at_ms, event);
+        }
         let Some(conversation) = self.sessions.get_mut(&session_id) else { return };
         conversation.info.updated_ms = at_ms;
         match (event, conversation.events.back_mut()) {
@@ -111,12 +204,17 @@ fn title(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use halo_protocol::{RunOutcome, TokenUsage};
-
     use super::*;
 
     fn started(run: &str, session: &str, text: &str) -> Event {
-        Event::RunStarted { run_id: run.into(), session_id: session.into(), model: "m".into(), text: text.into() }
+        Event::RunStarted {
+            run_id: run.into(),
+            session_id: session.into(),
+            model: "m".into(),
+            text: text.into(),
+            client: None,
+            files: Vec::new(),
+        }
     }
 
     fn delta(run: &str, text: &str) -> Event {
@@ -175,6 +273,33 @@ mod tests {
         assert_eq!(title.chars().count(), TITLE_CHARS);
         assert!(title.ends_with('…'));
         assert_eq!(t.list()[0].runs, 2);
+    }
+
+    #[test]
+    fn conversations_come_back_after_a_restart_and_can_be_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut t = Transcripts::open(dir.path().to_path_buf());
+        t.record(1, &started("r1", "s-1", "oi"));
+        t.record(2, &delta("r1", "olá"));
+        t.record(3, &finished("r1", "s-1"));
+        // Halo closes while answering in another conversation.
+        t.record(4, &started("r2", "s-2", "abre o site"));
+        t.record(5, &delta("r2", "Abrindo"));
+        drop(t);
+
+        let mut t = Transcripts::open(dir.path().to_path_buf());
+        let list = t.list();
+        assert_eq!(list.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["abre o site", "oi"]);
+        assert!(list.iter().all(|s| !s.running), "nothing is running after a restart");
+        assert_eq!(t.events("s-1").unwrap()[1], delta("r1", "olá"));
+        let cut = t.events("s-2").unwrap();
+        assert!(matches!(cut.last(), Some(Event::RunFinished { outcome: RunOutcome::Cancelled, .. })));
+
+        assert!(t.delete("s-1"));
+        assert!(!t.delete("s-1"));
+        drop(t);
+        let t = Transcripts::open(dir.path().to_path_buf());
+        assert_eq!(t.list().len(), 1);
     }
 
     #[test]
