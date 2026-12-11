@@ -4,7 +4,7 @@
 
 **Goal:** Sentences done the same way twice are written to `Comandos.md` and replayed without the model.
 
-**Architecture:** `halo-agent::commands` owns the note and the candidates; `Agent::run` replays a learned
+**Architecture:** `aureola-agent::commands` owns the note and the candidates; `Agent::run` replays a learned
 command before the model loop and records eligible runs after it.
 
 **Tech Stack:** Rust, serde_json. No new crates.
@@ -28,7 +28,7 @@ command before the model loop and records eligible runs after it.
 
 ### Task 1: `commands` module
 
-**Files:** Create `crates/halo-agent/src/commands.rs`; `instant::normalize` becomes `pub`.
+**Files:** Create `crates/aureola-agent/src/commands.rs`; `instant::normalize` becomes `pub`.
 
 **Interfaces:** `Step { tool: String, args: Value }`, `Learned { said: String, steps: Vec<Step>, answer: String }`,
 `Commands::new(note: PathBuf, seen: PathBuf)`, `find(&self, text) -> Option<Learned>`,

@@ -1,5 +1,5 @@
-//! Halo's brain as a library: the agent behind a local gateway (WebSocket on 127.0.0.1) that the
-//! window and the CLI talk to. The app (`Halo.exe`) starts it in its own process and stops it when
+//! Aureola's brain as a library: the agent behind a local gateway (WebSocket on 127.0.0.1) that the
+//! window and the CLI talk to. The app (`Aureola.exe`) starts it in its own process and stops it when
 //! its window closes; tests start it directly.
 
 pub mod events;
@@ -15,10 +15,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
-use halo_agent::{Agent, AgentOptions, KeyProvider};
-use halo_core::{ConfigStore, Paths};
-use halo_protocol::{Event, GatewayInfo, PROTOCOL_VERSION};
-use halo_tools::{Registry, Tool, ToolCx, Workbench};
+use aureola_agent::{Agent, AgentOptions, KeyProvider};
+use aureola_core::{ConfigStore, Paths};
+use aureola_protocol::{Event, GatewayInfo, PROTOCOL_VERSION};
+use aureola_tools::{Registry, Tool, ToolCx, Workbench};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
@@ -34,18 +34,18 @@ pub struct DaemonOptions {
     pub extra_tools: Vec<Arc<dyn Tool>>,
     /// Where research helpers work (the app's browser); `None`: no `research` tool.
     pub workbench: Option<Arc<dyn Workbench>>,
-    /// Use the Obsidian vault (`[memory]` in the config) as Halo's long memory. Off by default, so
+    /// Use the Obsidian vault (`[memory]` in the config) as Aureola's long memory. Off by default, so
     /// tests never write into a real vault; the app turns it on.
     pub memory: bool,
-    /// Starts Halo at a reminder's time when it is closed (the installed app's); `None`: no wake-ups.
-    pub waker: Option<Arc<dyn halo_agent::reminders::Waker>>,
+    /// Starts Aureola at a reminder's time when it is closed (the installed app's); `None`: no wake-ups.
+    pub waker: Option<Arc<dyn aureola_agent::reminders::Waker>>,
 }
 
 impl Default for DaemonOptions {
     fn default() -> Self {
         Self {
-            gemini_base_url: halo_gemini::DEFAULT_BASE_URL.into(),
-            gemini_key: Arc::new(|| halo_core::secrets::gemini_key().map(|found| found.map(|(key, _)| key))),
+            gemini_base_url: aureola_gemini::DEFAULT_BASE_URL.into(),
+            gemini_key: Arc::new(|| aureola_core::secrets::gemini_key().map(|found| found.map(|(key, _)| key))),
             extra_tools: Vec::new(),
             workbench: None,
             memory: false,
@@ -55,13 +55,13 @@ impl Default for DaemonOptions {
 }
 
 impl DaemonOptions {
-    /// The default, except in debug builds with `HALO_DEV_GEMINI_URL` set: then Halo talks to a fake
+    /// The default, except in debug builds with `AUREOLA_DEV_GEMINI_URL` set: then Aureola talks to a fake
     /// Gemini at that address (to work on the window without spending tokens). The real key is never
     /// sent there.
     pub fn from_env() -> Self {
-        match std::env::var("HALO_DEV_GEMINI_URL") {
+        match std::env::var("AUREOLA_DEV_GEMINI_URL") {
             Ok(url) if cfg!(debug_assertions) => {
-                tracing::warn!(%url, "using a fake Gemini (HALO_DEV_GEMINI_URL)");
+                tracing::warn!(%url, "using a fake Gemini (AUREOLA_DEV_GEMINI_URL)");
                 Self {
                     gemini_base_url: url,
                     gemini_key: Arc::new(|| Ok(Some("dev-key-not-real".into()))),
@@ -112,8 +112,8 @@ pub async fn start_with(
     }
     let vault = if options.memory {
         let memory = config.get().memory.clone();
-        let root = halo_agent::memory::find(&memory.vault);
-        match halo_agent::memory::Vault::open(root.clone(), halo_agent::memory::local_clock()) {
+        let root = aureola_agent::memory::find(&memory.vault);
+        match aureola_agent::memory::Vault::open(root.clone(), aureola_agent::memory::local_clock()) {
             Ok(vault) => {
                 tracing::info!(vault = %root.display(), "memory: the Obsidian vault");
                 Some(Arc::new(vault))
@@ -160,11 +160,11 @@ pub async fn start_with(
         port,
         token,
         pid: std::process::id(),
-        version: halo_core::VERSION.to_string(),
+        version: aureola_core::VERSION.to_string(),
         started_at_ms: events::now_ms(),
     };
     let gateway_file = paths.gateway_file();
-    halo_core::fs::atomic_write(&gateway_file, &serde_json::to_vec_pretty(&info)?)?;
+    aureola_core::fs::atomic_write(&gateway_file, &serde_json::to_vec_pretty(&info)?)?;
 
     tokio::spawn({
         let events = events.clone();
@@ -191,13 +191,13 @@ pub async fn start_with(
                     () = shutdown.wait() => break,
                     () = tokio::time::sleep(wait) => {}
                 }
-                agent.tick(&state.settings(), halo_tools::system::idle_secs()).await;
+                agent.tick(&state.settings(), aureola_tools::system::idle_secs()).await;
                 wait = Duration::from_secs(10);
             }
         }
     });
 
-    events.emit(Event::DaemonStarted { version: halo_core::VERSION.to_string() });
+    events.emit(Event::DaemonStarted { version: aureola_core::VERSION.to_string() });
     tracing::info!(port, "gateway listening on 127.0.0.1");
     Ok(Daemon { port, events, shutdown, server, gateway: state, gateway_file, agent })
 }

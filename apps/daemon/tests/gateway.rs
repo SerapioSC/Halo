@@ -2,13 +2,13 @@
 
 use std::time::Duration;
 
+use aureola_client::{Client, ClientError, read_gateway_info};
+use aureola_core::{ConfigStore, Paths};
+use aureola_daemon::{Daemon, Shutdown};
+use aureola_protocol::methods::OkResult;
+use aureola_protocol::rpc::codes;
+use aureola_protocol::{Event, ServerMessage};
 use futures_util::{SinkExt, StreamExt};
-use halo_client::{Client, ClientError, read_gateway_info};
-use halo_core::{ConfigStore, Paths};
-use halo_daemon::{Daemon, Shutdown};
-use halo_protocol::methods::OkResult;
-use halo_protocol::rpc::codes;
-use halo_protocol::{Event, ServerMessage};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{self, Message};
 
@@ -25,7 +25,7 @@ async fn start() -> TestDaemon {
     paths.ensure().unwrap();
     let (config, _) = ConfigStore::open(paths.config_file()).unwrap();
     let shutdown = Shutdown::new();
-    let daemon = halo_daemon::start(paths.clone(), config, shutdown.clone()).await.unwrap();
+    let daemon = aureola_daemon::start(paths.clone(), config, shutdown.clone()).await.unwrap();
     TestDaemon { _dir: dir, paths, daemon, shutdown }
 }
 
@@ -33,7 +33,7 @@ async fn start() -> TestDaemon {
 async fn ping_info_and_config() {
     let t = start().await;
     let client = Client::connect_discovered(&t.paths, "test").await.unwrap();
-    assert_eq!(client.auth().protocol, halo_protocol::PROTOCOL_VERSION);
+    assert_eq!(client.auth().protocol, aureola_protocol::PROTOCOL_VERSION);
 
     client.ping().await.unwrap();
     let info = client.info().await.unwrap();
@@ -42,7 +42,7 @@ async fn ping_info_and_config() {
     assert_eq!(info.config_file, t.paths.config_file());
 
     let config = client.config().await.unwrap();
-    assert_eq!(config["gemini"]["model"], halo_core::config::DEFAULT_GEMINI_MODEL);
+    assert_eq!(config["gemini"]["model"], aureola_core::config::DEFAULT_GEMINI_MODEL);
     assert_eq!(read_gateway_info(&t.paths).unwrap().port, t.daemon.port());
 }
 
@@ -125,8 +125,8 @@ async fn shutdown_over_rpc_stops_the_daemon_and_cleans_up() {
 
 #[tokio::test]
 async fn agent_answers_through_the_gateway() {
-    use halo_protocol::RunOutcome;
-    use halo_protocol::methods::{self, CostSummary, SendParams, SendResult};
+    use aureola_protocol::RunOutcome;
+    use aureola_protocol::methods::{self, CostSummary, SendParams, SendResult};
 
     // A fake Gemini that always says "Olá!".
     let fake = axum::Router::new().route(
@@ -148,7 +148,7 @@ async fn agent_answers_through_the_gateway() {
     paths.ensure().unwrap();
     let (config, _) = ConfigStore::open(paths.config_file()).unwrap();
     let shutdown = Shutdown::new();
-    let options = halo_daemon::DaemonOptions {
+    let options = aureola_daemon::DaemonOptions {
         gemini_base_url: format!("http://{address}"),
         gemini_key: std::sync::Arc::new(|| Ok(Some("test-key".into()))),
         extra_tools: Vec::new(),
@@ -156,7 +156,7 @@ async fn agent_answers_through_the_gateway() {
         memory: false,
         waker: None,
     };
-    let daemon = halo_daemon::start_with(paths.clone(), config, shutdown.clone(), options).await.unwrap();
+    let daemon = aureola_daemon::start_with(paths.clone(), config, shutdown.clone(), options).await.unwrap();
 
     let client = Client::connect_discovered(&paths, "test").await.unwrap();
     let (_, mut events) = client.subscribe().await.unwrap();
@@ -184,7 +184,7 @@ async fn agent_answers_through_the_gateway() {
 
     let summary: CostSummary = client.call(methods::COST_SUMMARY, ()).await.unwrap();
     assert_eq!(summary.today_runs, 1);
-    assert_eq!(summary.model, halo_core::config::DEFAULT_GEMINI_MODEL);
+    assert_eq!(summary.model, aureola_core::config::DEFAULT_GEMINI_MODEL);
 
     let bad = client.call::<_, SendResult>(methods::SESSION_SEND, serde_json::json!({"txt": "x"})).await;
     assert!(matches!(bad, Err(ClientError::Rpc(e)) if e.code == codes::INVALID_PARAMS));
@@ -197,7 +197,7 @@ async fn agent_answers_through_the_gateway() {
     tokio::time::timeout(Duration::from_secs(5), daemon.stopped()).await.expect("daemon stopped");
 }
 
-async fn next_event(events: &mut tokio::sync::mpsc::UnboundedReceiver<halo_protocol::EventEnvelope>) -> Event {
+async fn next_event(events: &mut tokio::sync::mpsc::UnboundedReceiver<aureola_protocol::EventEnvelope>) -> Event {
     tokio::time::timeout(Duration::from_secs(3), events.recv())
         .await
         .expect("event within 3 s")

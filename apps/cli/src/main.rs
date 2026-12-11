@@ -4,21 +4,21 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
+use aureola_client::{Client, ClientError, read_gateway_info};
+use aureola_core::Paths;
+use aureola_core::secrets::{self, KeySource};
 use clap::{Parser, Subcommand};
-use halo_client::{Client, ClientError, read_gateway_info};
-use halo_core::Paths;
-use halo_core::secrets::{self, KeySource};
 
 mod chat;
 mod console;
 
-const CLIENT_NAME: &str = "halo-cli";
-const LOG_FILE_PREFIX: &str = "halo";
+const CLIENT_NAME: &str = "aureola-cli";
+const LOG_FILE_PREFIX: &str = "aureola";
 const KEY_PAGE: &str = "https://aistudio.google.com/apikey";
 
-/// Talk to Halo from a terminal. With no command, shows whether Halo is running.
+/// Talk to Aureola from a terminal. With no command, shows whether Aureola is running.
 #[derive(Parser)]
-#[command(name = "halo-cli", version)]
+#[command(name = "aureola-cli", version)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -26,11 +26,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Chat with Halo in this terminal.
+    /// Chat with Aureola in this terminal.
     Chat,
-    /// Ask Halo one thing and print the answer.
+    /// Ask Aureola one thing and print the answer.
     Ask {
-        /// The message, e.g. `halo ask list the 10 biggest files in Downloads`.
+        /// The message, e.g. `aureola ask list the 10 biggest files in Downloads`.
         #[arg(required = true, trailing_var_arg = true)]
         text: Vec<String>,
     },
@@ -43,25 +43,25 @@ enum Command {
     Cost,
     /// Search old conversations for text that was said in them (no model involved).
     Search {
-        /// The words to look for, e.g. `halo-cli search café da manhã`.
+        /// The words to look for, e.g. `aureola-cli search café da manhã`.
         #[arg(required = true, trailing_var_arg = true)]
         query: Vec<String>,
     },
-    /// Start Halo without a window (its brain only), if it is not running.
+    /// Start Aureola without a window (its brain only), if it is not running.
     Start,
-    /// Quit Halo (closes its window too).
+    /// Quit Aureola (closes its window too).
     Stop,
-    /// Check that Halo answers, and how fast.
+    /// Check that Aureola answers, and how fast.
     Ping {
         /// Number of pings.
         #[arg(short = 'n', long, default_value_t = 5)]
         count: u32,
     },
-    /// Show Halo's status and where its files are.
+    /// Show Aureola's status and where its files are.
     Info,
-    /// Print Halo's events as they happen (Ctrl+C to stop).
+    /// Print Aureola's events as they happen (Ctrl+C to stop).
     Events,
-    /// Show Halo's log.
+    /// Show Aureola's log.
     Logs {
         /// Lines to show from the end.
         #[arg(short = 'n', long, default_value_t = 40)]
@@ -131,10 +131,10 @@ async fn run(command: Option<Command>) -> anyhow::Result<()> {
     }
 }
 
-/// Connects to Halo, starting it without a window first if it is not running.
+/// Connects to Aureola, starting it without a window first if it is not running.
 /// Returns the client and whether this call had to start it.
 async fn ensure_running(paths: &Paths) -> anyhow::Result<(Client, bool)> {
-    Ok(halo_client::connect_or_start(paths, CLIENT_NAME).await?)
+    Ok(aureola_client::connect_or_start(paths, CLIENT_NAME).await?)
 }
 
 async fn start(paths: &Paths) -> anyhow::Result<()> {
@@ -142,20 +142,20 @@ async fn start(paths: &Paths) -> anyhow::Result<()> {
     let info = client.info().await?;
     if started {
         let port = read_gateway_info(paths)?.port;
-        println!("Halo started without a window (pid {}, gateway port {port}).", info.pid);
+        println!("Aureola started without a window (pid {}, gateway port {port}).", info.pid);
     } else {
-        println!("Halo is already running (pid {}).", info.pid);
+        println!("Aureola is already running (pid {}).", info.pid);
     }
     Ok(())
 }
 
-/// No command: whether Halo runs, how fast it answers, and the model and key it uses.
+/// No command: whether Aureola runs, how fast it answers, and the model and key it uses.
 async fn status(paths: &Paths) -> anyhow::Result<()> {
-    println!("Halo {}", halo_core::VERSION);
+    println!("Aureola {}", aureola_core::VERSION);
     let client = match Client::connect_discovered(paths, CLIENT_NAME).await {
         Ok(client) => client,
         Err(ClientError::NotRunning) => {
-            println!("  Halo is not running. Open it, or run `halo-cli start` for the brain without a window.");
+            println!("  Aureola is not running. Open it, or run `aureola-cli start` for the brain without a window.");
             return Ok(());
         }
         Err(e) => return Err(e.into()),
@@ -170,10 +170,10 @@ async fn status(paths: &Paths) -> anyhow::Result<()> {
     let model = config["gemini"]["model"].as_str().unwrap_or("?");
     match key.masked.as_deref().filter(|_| key.configured) {
         Some(masked) => println!("  Gemini {model} (key {masked})"),
-        None => println!("  no Gemini API key yet: `halo-cli key set`"),
+        None => println!("  no Gemini API key yet: `aureola-cli key set`"),
     }
     println!();
-    println!("halo-cli chat | ask <message> | key set | cost | logs | stop");
+    println!("aureola-cli chat | ask <message> | key set | cost | logs | stop");
     Ok(())
 }
 
@@ -196,7 +196,7 @@ fn key(action: KeyAction) -> anyhow::Result<()> {
                 Some((key, KeySource::Environment)) => {
                     println!("Gemini API key: {} (from {})", secrets::mask(&key), secrets::GEMINI_KEY_ENV);
                 }
-                None => println!("No Gemini API key. Set one with `halo-cli key set` or in Halo's window."),
+                None => println!("No Gemini API key. Set one with `aureola-cli key set` or in Aureola's window."),
             }
             Ok(())
         }
@@ -217,7 +217,7 @@ fn save_key(key: &str) -> anyhow::Result<()> {
         bail!("that does not look like a Gemini API key (they are one long word, e.g. AIza…)");
     }
     secrets::set_gemini_key(key).context("could not save the key in Windows Credential Manager")?;
-    println!("Saved in Windows Credential Manager ({}). Halo uses it from the next message on.", secrets::mask(key));
+    println!("Saved in Windows Credential Manager ({}). Aureola uses it from the next message on.", secrets::mask(key));
     if std::env::var_os(secrets::GEMINI_KEY_ENV).is_some() {
         println!("Note: {} is set in this environment and takes precedence.", secrets::GEMINI_KEY_ENV);
     }
@@ -228,7 +228,7 @@ async fn stop(paths: &Paths) -> anyhow::Result<()> {
     let client = match Client::connect_discovered(paths, CLIENT_NAME).await {
         Ok(client) => client,
         Err(ClientError::NotRunning) => {
-            println!("Halo is not running.");
+            println!("Aureola is not running.");
             return Ok(());
         }
         Err(e) => return Err(e.into()),
@@ -244,12 +244,12 @@ async fn stop(paths: &Paths) -> anyhow::Result<()> {
             if read_gateway_info(paths).is_ok_and(|info| info.pid == pid) {
                 let _ = std::fs::remove_file(paths.gateway_file());
             }
-            println!("Halo stopped.");
+            println!("Aureola stopped.");
             return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    bail!("Halo (pid {pid}) was asked to stop but is still running after 5 s")
+    bail!("Aureola (pid {pid}) was asked to stop but is still running after 5 s")
 }
 
 /// Whether a process with this id is still running.
@@ -303,7 +303,7 @@ async fn info(paths: &Paths) -> anyhow::Result<()> {
     let info = client.info().await?;
     let config = client.config().await?;
     let gateway = read_gateway_info(paths)?;
-    println!("Halo {} (protocol {})", info.version, info.protocol);
+    println!("Aureola {} (protocol {})", info.version, info.protocol);
     println!("  pid        {}", info.pid);
     println!("  uptime     {}", uptime(info.uptime_ms));
     println!("  gateway    127.0.0.1:{}", gateway.port);

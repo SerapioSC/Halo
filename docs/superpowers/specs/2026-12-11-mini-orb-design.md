@@ -5,9 +5,9 @@ flat-glow fallback, and its interactive click/drag awaits the manual test in `do
 
 ## Why
 
-Halo's orb screen is the at-rest face, but the window is big and takes the screen. A small orb
+Aureola's orb screen is the at-rest face, but the window is big and takes the screen. A small orb
 that floats over other apps — always visible, showing the same states (breathing, thinking,
-working, amber when Halo needs an answer, grey when the brain is off) — is the agreed next
+working, amber when Aureola needs an answer, grey when the brain is off) — is the agreed next
 feature (was #2 in `AGENTS.md` after conversation search, now done).
 
 ## Goals, non-goals, anti-goals
@@ -17,11 +17,11 @@ feature (was #2 in `AGENTS.md` after conversation search, now done).
   full window back, the way it was. Dragging the orb moves it, and the spot is remembered
   (`window.json`, next to the main window's own state). The orb's state follows the same
   `App::phase()` the full screen uses, including reduced motion. The global hotkey
-  (Alt+Space) restores the full window from mini mode instead of toggling minimize blindly.
+  (Alt+Shift+Space) restores the full window from mini mode instead of toggling minimize blindly.
 - Non-goals: captions or controls in the mini orb (too small to read; the click lands in the
   full orb screen, where they are); a second process; a tray icon (product rule).
 - Anti-goals: stealing focus when it appears; losing the main window's size/position; an orb
-  left on top of everything after Halo closes (the viewport dies with the app); parking in the
+  left on top of everything after Aureola closes (the viewport dies with the app); parking in the
   middle of the screen (default: bottom-right, just above the taskbar).
 
 ## Approaches
@@ -35,7 +35,7 @@ feature (was #2 in `AGENTS.md` after conversation search, now done).
 2. **Shrink the main window** to an 84 px square, always on top. State stays in one window,
    but the main window has a minimum size and custom resize edges built for full size; mini
    mode would fight both, and restoring geometry becomes the window's problem every toggle.
-3. Tray icon + tooltip orb — rejected: Halo has no tray icon by design.
+3. Tray icon + tooltip orb — rejected: Aureola has no tray icon by design.
 
 If approach 1's input misbehaves on Windows in the manual test, fall back to 2 before
 inventing a third way.
@@ -58,7 +58,7 @@ inventing a third way.
 - Hotkeys: the global bring-to-front path checks `mini_on` first and restores the full
   window (same as clicking the orb); Esc in the main window is untouched.
 - Leaving mini mode on quit: nothing special — viewports close with the app, and the saved
-  `mini` flag is what the next start reads (off again if Halo closed from the mini orb's
+  `mini` flag is what the next start reads (off again if Aureola closed from the mini orb's
   restored window... simply: next start restores whatever `mini` says, minimized if on).
 
 ## Steps when approved

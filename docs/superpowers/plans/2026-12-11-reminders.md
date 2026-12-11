@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Reminders and scheduled tasks that fire at their time, even when Halo was closed.
+**Goal:** Reminders and scheduled tasks that fire at their time, even when Aureola was closed.
 
-**Architecture:** `halo-agent::reminders` (store, time math, phrase parser, tool, `Lembretes.md`), firing in
+**Architecture:** `aureola-agent::reminders` (store, time math, phrase parser, tool, `Lembretes.md`), firing in
 `Agent` ticked by the daemon, a `Waker` trait implemented by the app with `schtasks`.
 
 **Tech Stack:** Rust; `schtasks.exe` with XML. No new crates.
@@ -19,14 +19,14 @@
 ## Review Focus
 
 - "me lembra às 18h …" said at 19h: tomorrow 18:00, not now.
-- A repeat fired late (Halo was closed for two days): said once, next time in the future.
+- A repeat fired late (Aureola was closed for two days): said once, next time in the future.
 - "toda segunda às 9h" on a Monday at 10h: next Monday.
 - Cancelling the only matching reminder removes its task; an ambiguous cancel goes to the model.
 - A reminder due while a run is going in the same conversation is not lost (each firing has its own conversation).
 
 ---
 
-### Task 1: store, time and parser (`crates/halo-agent/src/reminders.rs`)
+### Task 1: store, time and parser (`crates/aureola-agent/src/reminders.rs`)
 
 **Interfaces:** `Reminder`, `Kind { Say, Ask }`, `Repeat { Once, Daily, Weekdays, Weekly(u8) }`,
 `next_time(repeat, hour, minute, now, offset) -> i64`, `parse(text, now, offset) -> Option<Order>` with

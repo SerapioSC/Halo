@@ -2,12 +2,21 @@
 //!
 //! Security model: only local processes can reach the port; they also need the token from
 //! `run\gateway.json`, which lives in the user's profile. Browser pages could still try to reach
-//! localhost, so any request carrying an `Origin` header that is not Halo's own HUD is refused.
+//! localhost, so any request carrying an `Origin` header that is not Aureola's own HUD is refused.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use aureola_agent::{Agent, Settings};
+use aureola_core::{ConfigStore, Paths};
+use aureola_protocol::methods::{
+    self, ApprovalParams, AuthParams, AuthResult, CancelParams, ConversationSearchHit, ConversationSearchParams,
+    ConversationSearchResult, DaemonInfo, KeyStatus, OkResult, PingResult, QuestionParams, SendParams, SendResult,
+    SessionList, SubscribeResult, ToolCallParams, ToolCallResult, ToolInfo, ToolList, TranscriptParams,
+};
+use aureola_protocol::rpc::codes;
+use aureola_protocol::{Event, Notification, PROTOCOL_VERSION, Request, Response, RpcError, WS_PATH};
 use axum::Router;
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -16,15 +25,6 @@ use axum::response::{IntoResponse, Response as HttpResponse};
 use axum::routing::get;
 use futures_util::stream::SplitStream;
 use futures_util::{SinkExt, StreamExt};
-use halo_agent::{Agent, Settings};
-use halo_core::{ConfigStore, Paths};
-use halo_protocol::methods::{
-    self, ApprovalParams, AuthParams, AuthResult, CancelParams, ConversationSearchHit, ConversationSearchParams,
-    ConversationSearchResult, DaemonInfo, KeyStatus, OkResult, PingResult, QuestionParams, SendParams, SendResult,
-    SessionList, SubscribeResult, ToolCallParams, ToolCallResult, ToolInfo, ToolList, TranscriptParams,
-};
-use halo_protocol::rpc::codes;
-use halo_protocol::{Event, Notification, PROTOCOL_VERSION, Request, Response, RpcError, WS_PATH};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::net::TcpListener;
@@ -237,8 +237,11 @@ fn authenticate(state: &GatewayState, text: &str) -> Result<(String, ClientInfo)
     }
 
     let client = ClientInfo { id: state.0.next_client_id.fetch_add(1, Ordering::SeqCst), name: params.client };
-    let result =
-        AuthResult { client_id: client.id, daemon_version: halo_core::VERSION.to_string(), protocol: PROTOCOL_VERSION };
+    let result = AuthResult {
+        client_id: client.id,
+        daemon_version: aureola_core::VERSION.to_string(),
+        protocol: PROTOCOL_VERSION,
+    };
     Ok((reply(id, to_value(result)), client))
 }
 
@@ -277,7 +280,7 @@ fn handle(
     let result = match request.method.as_str() {
         methods::PING => to_value(PingResult { server_time_ms: now_ms(), uptime_ms: state.uptime_ms() }),
         methods::DAEMON_INFO => to_value(DaemonInfo {
-            version: halo_core::VERSION.to_string(),
+            version: aureola_core::VERSION.to_string(),
             protocol: PROTOCOL_VERSION,
             pid: std::process::id(),
             uptime_ms: state.uptime_ms(),
@@ -303,7 +306,7 @@ fn handle(
             to_value(OkResult { ok: true })
         }
         methods::SESSION_SEND => params::<SendParams>(request.params).and_then(|p| {
-            let settings = halo_agent::Settings { spoken: p.spoken, ..state.settings() };
+            let settings = aureola_agent::Settings { spoken: p.spoken, ..state.settings() };
             match state.0.agent.send_with(p.session_id, &p.text, p.attachments, settings) {
                 Ok((session_id, run_id)) => to_value(SendResult { session_id, run_id }),
                 Err(e) => Err(RpcError::new(codes::REFUSED, e.to_string())),
@@ -326,13 +329,13 @@ fn handle(
         methods::RUN_CANCEL => params::<CancelParams>(request.params)
             .and_then(|p| to_value(OkResult { ok: state.0.agent.cancel(&p.run_id) })),
         methods::COST_SUMMARY => to_value(state.0.agent.cost_summary(&state.settings())),
-        methods::KEY_STATUS => match halo_core::secrets::gemini_key() {
+        methods::KEY_STATUS => match aureola_core::secrets::gemini_key() {
             Ok(found) => to_value(KeyStatus {
                 configured: found.is_some(),
                 source: found.as_ref().and_then(|(_, source)| {
                     serde_json::to_value(source).ok().and_then(|v| v.as_str().map(String::from))
                 }),
-                masked: found.as_ref().map(|(key, _)| halo_core::secrets::mask(key)),
+                masked: found.as_ref().map(|(key, _)| aureola_core::secrets::mask(key)),
             }),
             Err(e) => Err(RpcError::new(codes::INTERNAL_ERROR, format!("could not read the key: {e}"))),
         },
@@ -393,7 +396,10 @@ fn handle(
     Some(reply(request.id, result))
 }
 
-async fn forward_events(mut rx: broadcast::Receiver<halo_protocol::EventEnvelope>, out: mpsc::UnboundedSender<String>) {
+async fn forward_events(
+    mut rx: broadcast::Receiver<aureola_protocol::EventEnvelope>,
+    out: mpsc::UnboundedSender<String>,
+) {
     loop {
         match rx.recv().await {
             Ok(envelope) => {
@@ -445,7 +451,7 @@ mod tests {
     }
 
     #[test]
-    fn only_halo_origins_are_allowed() {
+    fn only_aureola_origins_are_allowed() {
         assert!(origin_allowed(&HeaderValue::from_static("http://tauri.localhost")));
         assert!(!origin_allowed(&HeaderValue::from_static("https://evil.example")));
         assert!(!origin_allowed(&HeaderValue::from_static("http://localhost:3000")));

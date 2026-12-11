@@ -1,4 +1,4 @@
-//! One brain per Halo home: the running brain keeps `run\daemon.lock` open with no sharing, so a
+//! One brain per Aureola home: the running brain keeps `run\daemon.lock` open with no sharing, so a
 //! second one cannot open it. Windows releases the file when the process exits, even after a crash.
 
 use std::fs::File;
@@ -18,7 +18,7 @@ pub enum LockError {
 impl std::fmt::Display for LockError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::AlreadyRunning => f.write_str("Halo is already running"),
+            Self::AlreadyRunning => f.write_str("Aureola is already running"),
             Self::Io(e) => write!(f, "could not open the instance lock: {e}"),
         }
     }

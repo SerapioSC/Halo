@@ -1920,17 +1920,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "halo-agent"
+name = "aureola-agent"
 version = "0.1.0"
 dependencies = [
  "axum",
  "dirs",
  "futures-util",
  "getrandom 0.4.4",
- "halo-core",
- "halo-gemini",
- "halo-protocol",
- "halo-tools",
+ "aureola-core",
+ "aureola-gemini",
+ "aureola-protocol",
+ "aureola-tools",
  "reqwest",
  "serde",
  "serde_json",
@@ -1941,7 +1941,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "halo-app"
+name = "aureola-app"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
@@ -1954,14 +1954,14 @@ dependencies = [
  "egui_commonmark",
  "futures-util",
  "getrandom 0.4.4",
- "halo-agent",
- "halo-build",
- "halo-client",
- "halo-core",
- "halo-daemon",
- "halo-gemini",
- "halo-protocol",
- "halo-tools",
+ "aureola-agent",
+ "aureola-build",
+ "aureola-client",
+ "aureola-core",
+ "aureola-daemon",
+ "aureola-gemini",
+ "aureola-protocol",
+ "aureola-tools",
  "hkdf",
  "image",
  "p256",
@@ -1983,30 +1983,30 @@ dependencies = [
 ]
 
 [[package]]
-name = "halo-build"
+name = "aureola-build"
 version = "0.1.0"
 
 [[package]]
-name = "halo-cli"
+name = "aureola-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "halo-client",
- "halo-core",
- "halo-protocol",
+ "aureola-client",
+ "aureola-core",
+ "aureola-protocol",
  "serde_json",
  "tokio",
  "windows-sys 0.101.0",
 ]
 
 [[package]]
-name = "halo-client"
+name = "aureola-client"
 version = "0.1.0"
 dependencies = [
  "futures-util",
- "halo-core",
- "halo-protocol",
+ "aureola-core",
+ "aureola-protocol",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -2016,7 +2016,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "halo-core"
+name = "aureola-core"
 version = "0.1.0"
 dependencies = [
  "dirs",
@@ -2029,19 +2029,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "halo-daemon"
+name = "aureola-daemon"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
  "futures-util",
  "getrandom 0.4.4",
- "halo-agent",
- "halo-client",
- "halo-core",
- "halo-gemini",
- "halo-protocol",
- "halo-tools",
+ "aureola-agent",
+ "aureola-client",
+ "aureola-core",
+ "aureola-gemini",
+ "aureola-protocol",
+ "aureola-tools",
  "serde",
  "serde_json",
  "tempfile",
@@ -2053,12 +2053,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "halo-gemini"
+name = "aureola-gemini"
 version = "0.1.0"
 dependencies = [
  "axum",
  "futures-util",
- "halo-core",
+ "aureola-core",
  "reqwest",
  "serde",
  "serde_json",
@@ -2067,7 +2067,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "halo-protocol"
+name = "aureola-protocol"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -2075,11 +2075,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "halo-tools"
+name = "aureola-tools"
 version = "0.1.0"
 dependencies = [
  "dirs",
- "halo-core",
+ "aureola-core",
  "png",
  "serde",
  "serde_json",

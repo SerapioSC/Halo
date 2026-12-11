@@ -6,13 +6,13 @@ Approved by the user on 2026-12-11 ("pode seguir").
 
 - Saved on the PC, no model: "salva meu pix: …", "salva como assinatura: …" (the text after the colon, as typed),
   "salva o que eu copiei como endereço" (the clipboard's text, several lines), "muda meu endereço para …".
-- Used: "cola meu pix" or just "meu pix" (when a snippet has that name): Halo goes back to the window the user
-  was in (`desktop::win::target(None)`: the front window that is not Halo's, else the top one), puts the text on
+- Used: "cola meu pix" or just "meu pix" (when a snippet has that name): Aureola goes back to the window the user
+  was in (`desktop::win::target(None)`: the front window that is not Aureola's, else the top one), puts the text on
   the clipboard, presses Ctrl+V, then puts the old clipboard text back. This is the `clipboard` tool's new
   `paste` action, run through the instant-command path (same events, no quota).
 - "quais são meus atalhos?", "apaga o atalho pix".
 - Kept in `Atalhos.md` at the vault's root (the data folder without a vault): `## name` then the text. The user
-  may edit it; Halo reads it each time.
+  may edit it; Aureola reads it each time.
 - Never passwords, codes or secret keys: names like senha, token, código, cvv, pin, api key, and texts that
   look like keys (sk-, AIza, ghp_, eyJ…, private keys) are refused.
 

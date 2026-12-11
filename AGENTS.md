@@ -1,14 +1,18 @@
-# AGENTS.md: a guide for AI assistants working on Halo
+# AGENTS.md: a guide for AI assistants working on Auréola
 
-Read this before changing anything. `README.md` is the user's manual (what Halo does), and
+Read this before changing anything. `README.md` is the user's manual (what Aureola does), and
 `docs/IMPLEMENTATION_PLAN.md` is the design history: the numbered sections that code comments cite
 (§5, §13…) and one entry per feature. This file covers how to work here.
 
-## What Halo is
+## What Aureola is
 
-Halo is a personal assistant for Windows 11, in the spirit of Jarvis, written in Rust. It is one ordinary
-window, `Halo.exe`, made with egui/eframe 0.38. Halo's brain runs inside the same process: an agent
-loop on Gemini (with Claude, OpenAI or DeepSeek as alternatives) that uses tools on the PC. Halo can:
+Auréola is a Christian personal assistant for Windows 11, in the spirit of Jarvis, written in Rust. It began as a
+copy of Halo (github.com/SerapioSC/Halo) with a new name, personality (`prompt.rs`), look (black and gold, the
+golden border in `border.rs`, the opening in `intro.rs`), the devotional (`devotional.rs`) and the volume by time of
+day (`habits.rs`). Code and docs say "Aureola" (no accent: paths, exe, crates); what the user sees says "Auréola",
+and she is feminine in Portuguese ("a Auréola"). It is one ordinary
+window, `Aureola.exe`, made with egui/eframe 0.38. Aureola's brain runs inside the same process: an agent
+loop on Gemini (with Claude, OpenAI or DeepSeek as alternatives) that uses tools on the PC. Aureola can:
 
 - click, type, launch programs and read windows;
 - use its own embedded browser (WebView2);
@@ -21,34 +25,34 @@ It also has voice (dictation, wake word, speech) and a phone app (`apps/android`
 
 **Hard product rules** (the user insists on them):
 
-- Halo is a real native app: one Rust window. No web-view shell for the UI, no overlay app, no installer.
+- Aureola is a real native app: one Rust window. No web-view shell for the UI, no overlay app, no installer.
   It updates itself in place.
-- Halo's browser is embedded (its own WebView2 panel). Never drive the user's Chrome or Edge. Logins go through
+- Aureola's browser is embedded (its own WebView2 panel). Never drive the user's Chrome or Edge. Logins go through
   `ask_user` buttons.
 - The user speaks Brazilian Portuguese. Talk to them in pt-BR. Code, comments and docs stay in English.
-  Strings the user sees in Halo are in pt-BR (`apps/halo/src/text.rs`).
+  Strings the user sees in Aureola are in pt-BR (`apps/aureola/src/text.rs`).
 
 ## The layout
 
 | Path | What it is |
 |---|---|
-| `crates/halo-core` | paths, config (`config.toml`), secrets, hotkeys, time math, crash-safe writes |
-| `crates/halo-protocol` | JSON-RPC 2.0 over WebSocket: methods and events (`RunStarted`, `TextDelta`, `RunFinished`…) |
-| `crates/halo-client` | async client for the gateway (window, CLI, phone server) |
-| `crates/halo-gemini` | own REST client for Gemini (streaming, thought signatures, pricing, speech), plus adapters for Claude, OpenAI and DeepSeek (`providers.rs`) |
-| `crates/halo-tools` | the `Tool` trait, `Registry`, safety tiers; desktop (UI Automation, screenshots), files, shell, git, system (volume, media, power, clipboard, processes) |
-| `crates/halo-agent` | the agent loop and everything decided without the model (see below) |
-| `crates/halo-build` | build-script helpers (manifest, icon) |
+| `crates/aureola-core` | paths, config (`config.toml`), secrets, hotkeys, time math, crash-safe writes |
+| `crates/aureola-protocol` | JSON-RPC 2.0 over WebSocket: methods and events (`RunStarted`, `TextDelta`, `RunFinished`…) |
+| `crates/aureola-client` | async client for the gateway (window, CLI, phone server) |
+| `crates/aureola-gemini` | own REST client for Gemini (streaming, thought signatures, pricing, speech), plus adapters for Claude, OpenAI and DeepSeek (`providers.rs`) |
+| `crates/aureola-tools` | the `Tool` trait, `Registry`, safety tiers; desktop (UI Automation, screenshots), files, shell, git, system (volume, media, power, clipboard, processes) |
+| `crates/aureola-agent` | the agent loop and everything decided without the model (see below) |
+| `crates/aureola-build` | build-script helpers (manifest, icon) |
 | `apps/daemon` | the brain as a library: agent and local gateway; a 10-second tick (reminders, watches, morning brief) |
-| `apps/halo` | `Halo.exe`: window (`app.rs`), browser, voice, phone server and push, hotkeys, attachments, the Task Scheduler alarm, self-upgrade |
+| `apps/aureola` | `Aureola.exe`: window (`app.rs`), browser, voice, phone server and push, hotkeys, attachments, the Task Scheduler alarm, self-upgrade |
 | `apps/cli` | a terminal chat client |
 | `apps/android` | the phone app (Gradle) |
 
-Inside `halo-agent`, `Agent::run` tries these in order before calling a model:
+Inside `aureola-agent`, `Agent::run` tries these in order before calling a model:
 
-1. `instant.rs`: everyday orders ("volume 30", "abre o YouTube");
-2. `morning.rs` / `watch.rs` / `reminders.rs`: orders understood on the PC;
-3. `commands.rs`: commands Halo learned after seeing them twice (`Comandos.md` in the vault);
+1. `instant.rs`: everyday orders ("volume 30", "abre o YouTube"; "volume no máximo" goes through `habits.rs`);
+2. `devotional.rs` / `morning.rs` / `watch.rs` / `reminders.rs`: orders understood on the PC (the devotional first);
+3. `commands.rs`: commands Aureola learned after seeing them twice (`Comandos.md` in the vault);
 4. "grava esse comando".
 
 What these at-once paths do:
@@ -59,8 +63,8 @@ What these at-once paths do:
 
 Messages with attached files (`attach.rs`) always go to the model.
 
-Halo also starts some runs by itself: reminders, "Bom dia" and watch notices. They go through
-`Agent::announce` with a client label. `halo_agent::is_notice` tells which labels are notices. The window
+Aureola also starts some runs by itself: reminders, "Bom dia" and watch notices. They go through
+`Agent::announce` with a client label. `aureola_agent::is_notice` tells which labels are notices. The window
 says those out loud and flashes, and phones get a push.
 
 ## Building and testing
@@ -72,14 +76,14 @@ $env:CARGO_INCREMENTAL='0'; $env:CARGO_PROFILE_DEV_DEBUG='0'
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo build --release -p halo-app      # target\release\Halo.exe
+cargo build --release -p aureola-app      # target\release\Aureola.exe
 ```
 
 Clippy must be clean with `-D warnings` (the lints are in the workspace `Cargo.toml`). Every feature lands with
 tests:
 
 - unit tests next to the code;
-- agent behaviour in `crates/halo-agent/tests/agent.rs`, against a scripted fake Gemini (`harness*`, `text_reply`, `h.requests()`);
+- agent behaviour in `crates/aureola-agent/tests/agent.rs`, against a scripted fake Gemini (`harness*`, `text_reply`, `h.requests()`);
 - gateway tests in `apps/daemon/tests`.
 
 Tests that touch the real PC or network are `#[ignore]` and run by hand. Examples: Task Scheduler, a
@@ -87,20 +91,20 @@ real screenshot, Open-Meteo.
 
 ## Rules for changes
 
-- **Gemini quota is tiny.** The free tier allows about 20 requests a day. Never test with the real Gemini, and
+- **Gemini quota is limited.** Flash-Lite's free tier is the largest (about 500 requests a day); others allow about 20. Never test with the real Gemini, and
   never send messages from a test instance. Use the fake servers. Prefer features that work without the model.
-- **Locked files.** `upgrade.rs` checks some files by `include_str!` (the integrity lock on Halo's safety
+- **Locked files.** `upgrade.rs` checks some files by `include_str!` (the integrity lock on Aureola's safety
   rules). Don't edit them unless the user asks:
-  - `crates/halo-tools/src/safety.rs`
-  - `crates/halo-tools/src/lib.rs`
-  - `crates/halo-agent/src/prompt.rs`
-  - `apps/halo/src/upgrade.rs`
+  - `crates/aureola-tools/src/safety.rs`
+  - `crates/aureola-tools/src/lib.rs`
+  - `crates/aureola-agent/src/prompt.rs`
+  - `apps/aureola/src/upgrade.rs`
 - **Edit files as UTF-8 without BOM, with LF line endings.** In PowerShell, never use
   `Get-Content`/`Set-Content` to rewrite source: they break accents. Use
   `[IO.File]::ReadAllText` / `WriteAllText` with `New-Object Text.UTF8Encoding $false`, or an editor tool.
 - **Don't commit or push unless the user says so.** Finish the work locally. Pushing is publishing: ask first.
 - **Secrets are the user's.** Never type passwords, API keys or tokens, and never ask for them. The user pastes
-  keys into Halo's keys panel themselves.
+  keys into Aureola's keys panel themselves.
 - **No new downloads** (SDKs, tools, crates the lockfile doesn't have) without asking.
 - **Deleting the user's files:** ask first, and use the Recycle Bin.
 - Comments explain why, in plain English. Keep the existing style: small modules, `//!` headers that say what the
@@ -108,17 +112,17 @@ real screenshot, Open-Meteo.
 
 ## Installing a build for the user
 
-1. Check that Halo is not running (`Get-Process Halo`). If it is, the user clicks "Atualizar" in Halo instead.
-2. Rename `%LOCALAPPDATA%\Programs\Halo\Halo.exe` to `Halo.old-<yyyyMMddHHmmss>.exe`.
-3. Copy `target\release\Halo.exe` in its place and compare the hashes.
-4. Leave the `Halo.old-*`, `Halo.previous-*` and `Halo.rollback.exe` files alone.
+1. Check that Aureola is not running (`Get-Process Aureola`). If it is, the user clicks "Atualizar" in Aureola instead.
+2. Rename `%LOCALAPPDATA%\Programs\Aureola\Aureola.exe` to `Aureola.old-<yyyyMMddHHmmss>.exe`.
+3. Copy `target\release\Aureola.exe` in its place and compare the hashes.
+4. Leave the `Aureola.old-*`, `Aureola.previous-*` and `Aureola.rollback.exe` files alone.
 
-Don't launch the user's real Halo from an assistant's shell. Some assistant shells (MSIX-packaged apps)
-see a private, virtualized copy of `AppData`. Halo started from there writes to the wrong place.
+Don't launch the user's real Aureola from an assistant's shell. Some assistant shells (MSIX-packaged apps)
+see a private, virtualized copy of `AppData`. Aureola started from there writes to the wrong place.
 
-## Where Halo keeps things
+## Where Aureola keeps things
 
-The data folder is `%LOCALAPPDATA%\Halo` (see `halo_core::Paths`). Inside it:
+The data folder is `%LOCALAPPDATA%\Aureola` (see `aureola_core::Paths`). Inside it:
 
 | File or folder | What it holds |
 |---|---|
@@ -133,7 +137,7 @@ The data folder is `%LOCALAPPDATA%\Halo` (see `halo_core::Paths`). Inside it:
 | `window.json` | window state |
 | `run/gateway.json` | the gateway's port and token |
 
-The Obsidian vault is the user's old "Jarvis" vault, renamed. Halo writes `Comandos.md`, `Lembretes.md` and a diary
+The Obsidian vault is the user's old "Jarvis" vault, renamed. Aureola writes `Comandos.md`, `Lembretes.md` and a diary
 there. Tests use a scratch copy, never the real vault.
 
 ## How features are made
@@ -148,29 +152,15 @@ there. Tests use a scratch copy, never the real vault.
 
 ## Status (2026-12-11)
 
-Done and installed:
+Auréola was made from Halo's `main` of 2026-12-11 (everything listed in Halo's AGENTS.md as done), plus:
 
-- instant commands and learned commands;
-- reminders and scheduled tasks (Windows Task Scheduler opens Halo for them);
-- showing things to Halo: drag, paste, the paperclip, "olha minha tela" on Ctrl+Alt+S, and the whole-screen picture;
-- the "Bom dia" morning brief (weather from Open-Meteo);
-- watching downloads, folders, programs and sites.
-- text snippets (`Atalhos.md`) and PC health (report, cleaning temporary files, disk and memory alerts).
-- search across old conversations (sidebar box + `halo-cli search`, accent/case-insensitive, no model);
-- the 2026-12-11 improvement pass: a Git checkpoint of everything that was only on disk, offline safety evals
-  for injected content, the manual smoke script and checklist (`scripts/manual-smoke.ps1`,
-  `docs/MANUAL_SMOKE.md`), the orb screen split out of `app.rs` (`app/orb_body.rs`), and an Android
-  debug-build job in CI. Everything is on `main` (and pushed) as of 2026-12-11.
-- Gemini defaults switched to Flash-Lite first (`gemini-3.5-flash-lite`, 500 free requests/day, `minimal`
-  thinking downgraded per model where rejected, per-model quota in the keys panel) — code and the user's
-  live config alike.
-- the floating mini-orb (`mini_orb.rs`: title-bar button, click restores, drag remembers the spot).
+- the Christian personality (`prompt.rs`, and the seed `Perfil/Personalidade.md` in `memory.rs`);
+- the devotional (`devotional.rs`): reading plans, today's chapter from bible-api.com (Almeida), "já li", the
+  streak, the evening nudge (`Devocional` is a notice), the verse of the day (also in the "Bom dia");
+- the volume by time of day (`habits.rs`, wired in `Agent::instant`);
+- black and gold: `theme.rs`, the orb shader's colors and its halo ring (`orb.rs`), `backdrop.rs`, the golden
+  border (`border.rs`), the opening (`intro.rs`), new icons;
+- hotkey Alt+Shift+Space, so it can run beside Halo.
 
-Agreed and not started yet: nothing. The next feature is talked through first (see "How features are made").
-
-Never tested with the real model or by voice, because the quota is small:
-
-- a reminder firing while Halo is closed;
-- attachments in the real window;
-- notices from watches;
-- the price condition on a site.
+Never tested on a real PC yet (built and tested by CI only): the opening, the border, the icon, the devotional's
+real fetch from bible-api.com, the wake word "Auréola".

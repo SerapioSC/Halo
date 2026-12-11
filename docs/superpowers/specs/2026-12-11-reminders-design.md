@@ -2,25 +2,25 @@
 
 ## Why
 
-The user wants Halo to act at a time without being asked again: "me lembra às 18h de ligar pro João",
-"todo dia às 8h me dá um resumo do dia". Halo is a normal window app that does not start with Windows, so
-the reminder must also work when Halo is closed: Windows' Task Scheduler opens Halo at the time.
+The user wants Aureola to act at a time without being asked again: "me lembra às 18h de ligar pro João",
+"todo dia às 8h me dá um resumo do dia". Aureola is a normal window app that does not start with Windows, so
+the reminder must also work when Aureola is closed: Windows' Task Scheduler opens Aureola at the time.
 
 ## Goals
 
 - Create, list and cancel reminders by voice or text. Simple sentences are understood on the PC (no request);
   anything else goes to the model, which gets a `reminders` tool.
-- Two kinds: **say** (Halo says the text; no request) and **ask** (at the time, the text is sent to the model as
+- Two kinds: **say** (Aureola says the text; no request) and **ask** (at the time, the text is sent to the model as
   a message, e.g. "me dá um resumo do dia"; one request).
 - Repeats: once, every day, weekdays (Mon–Fri), one weekday ("toda segunda").
 - At the time: the reminder shows in the chat as its own conversation (a client run labelled "Lembrete"), is
   said out loud (unless `voice.speak = "off"`), the window flashes when it is not in front, and phones with
   notices on get one.
-- Halo closed: a Windows scheduled task per reminder (folder `\Halo\`) starts Halo at its next time; it is
+- Aureola closed: a Windows scheduled task per reminder (folder `\Aureola\`) starts Aureola at its next time; it is
   removed when the reminder is done or cancelled, and rewritten after each repeat.
-- PC off or Halo closed past the time: on the next start, reminders more than 2 minutes late are said together:
+- PC off or Aureola closed past the time: on the next start, reminders more than 2 minutes late are said together:
   "Enquanto eu estava fechado, você tinha: …". Late repeats fire once, then move on to their next time.
-- `Lembretes.md` in the vault mirrors the list (read-only for Halo: it is rewritten on each change).
+- `Lembretes.md` in the vault mirrors the list (read-only for Aureola: it is rewritten on each change).
 
 ## Non-goals
 
@@ -31,23 +31,23 @@ the reminder must also work when Halo is closed: Windows' Task Scheduler opens H
 ## Anti-goals
 
 - A scheduled task left behind for a reminder that no longer exists.
-- A reminder said twice (task start + in-app timer) or never said because Halo was busy.
+- A reminder said twice (task start + in-app timer) or never said because Aureola was busy.
 - Registering tasks from test, preview or `target\` builds.
 
 ## Approaches
 
-1. **Halo keeps and fires reminders; Windows' Task Scheduler only wakes Halo (picked).** Halo stays a normal
+1. **Aureola keeps and fires reminders; Windows' Task Scheduler only wakes Aureola (picked).** Aureola stays a normal
    app; works closed; one place owns the list.
 2. Windows toast notifications only: no voice, no chat, no model tasks.
-3. Halo always running hidden in the tray: against the rule that Halo is a normal window app.
+3. Aureola always running hidden in the tray: against the rule that Aureola is a normal window app.
 
 ## The design
 
-### Store (`halo-agent::reminders`)
+### Store (`aureola-agent::reminders`)
 
 - `data_dir/reminders.json`: a list of `Reminder { id, text, kind: say|ask, repeat: once|daily|weekdays|
   weekly(0..6, Mon=0), hour, minute, next: i64 (unix secs) }`, written atomically.
-- Local time from `halo_core::time::local_offset_secs` and the civil-date helpers. `next_after(now)` gives the
+- Local time from `aureola_core::time::local_offset_secs` and the civil-date helpers. `next_after(now)` gives the
   next firing at hour:minute local on an allowed day.
 - `due(now) -> (on_time, missed)`: `next <= now`; missed when more than 120 s late. Firing a once reminder
   removes it; a repeat gets its next time after `now`.
@@ -57,11 +57,11 @@ the reminder must also work when Halo is closed: Windows' Task Scheduler opens H
 
 - Trait `Waker { set(id, next_local: "YYYY-MM-DDTHH:MM:SS"), clear(id) }`, given to the agent through
   `AgentOptions`/`DaemonOptions` (`None` by default: tests, CLI, previews, builds outside the install folder).
-- The app's waker runs `schtasks /Create /TN "Halo\Lembrete-<id>" /XML <file> /F` (UTF-16 XML: one
-  `TimeTrigger` at the local time, action = the installed `Halo.exe`, `StartWhenAvailable`, battery limits off,
+- The app's waker runs `schtasks /Create /TN "Aureola\Lembrete-<id>" /XML <file> /F` (UTF-16 XML: one
+  `TimeTrigger` at the local time, action = the installed `Aureola.exe`, `StartWhenAvailable`, battery limits off,
   `ExecutionTimeLimit PT0S`, `MultipleInstancesPolicy IgnoreNew`) and `schtasks /Delete … /F`, hidden.
-- On start Halo re-sets the tasks of all reminders, and deletes `Halo\Lembrete-*` tasks with no reminder.
-- Opening Halo while it runs only brings the window back (single instance); the running Halo fires on its own.
+- On start Aureola re-sets the tasks of all reminders, and deletes `Aureola\Lembrete-*` tasks with no reminder.
+- Opening Aureola while it runs only brings the window back (single instance); the running Aureola fires on its own.
 
 ### Firing (in the agent, ticked by the daemon)
 
@@ -89,7 +89,7 @@ the reminder must also work when Halo is closed: Windows' Task Scheduler opens H
 ### Model tool `reminders`
 
 - `add {text, at: "YYYY-MM-DD HH:MM" local, repeat, weekday?, kind}`, `list`, `cancel {id}`. Write tier for add and
-  cancel (no approval: it only schedules Halo itself), Read for list. Outputs include `now_local`.
+  cancel (no approval: it only schedules Aureola itself), Read for list. Outputs include `now_local`.
 
 ### Window, voice, phone
 

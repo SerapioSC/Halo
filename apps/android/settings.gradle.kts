@@ -1,4 +1,4 @@
-// Halo for Android: the phone app (served by Halo on the PC) as an installable app of its own.
+// Aureola for Android: the phone app (served by Aureola on the PC) as an installable app of its own.
 pluginManagement {
     repositories {
         google()
@@ -15,5 +15,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "halo-android"
+rootProject.name = "aureola-android"
 include(":app")

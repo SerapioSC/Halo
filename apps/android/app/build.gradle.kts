@@ -5,21 +5,21 @@ plugins {
 }
 
 // Your own settings, kept out of git (local.properties):
-//   halo.host=<pc>.<tailnet>.ts.net         the address Halo's phone panel shows
-//   halo.keystore=C:\\path\\halo-release.jks  the key the app is signed with
-//   halo.keystore.password=...
+//   aureola.host=<pc>.<tailnet>.ts.net         the address Aureola's phone panel shows
+//   aureola.keystore=C:\\path\\aureola-release.jks  the key the app is signed with
+//   aureola.keystore.password=...
 val local = Properties().apply {
     rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
-val host: String = local.getProperty("halo.host")
-    ?: error("Set halo.host in apps/android/local.properties (the address shown in Halo's phone panel).")
+val host: String = local.getProperty("aureola.host")
+    ?: error("Set aureola.host in apps/android/local.properties (the address shown in Aureola's phone panel).")
 
 android {
-    namespace = "dev.halo.app"
+    namespace = "dev.aureola.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "dev.halo.app"
+        applicationId = "dev.aureola.app"
         minSdk = 26
         targetSdk = 35
         versionCode = 5
@@ -37,10 +37,10 @@ android {
 
     signingConfigs {
         create("release") {
-            local.getProperty("halo.keystore")?.let { storeFile = file(it) }
-            storePassword = local.getProperty("halo.keystore.password")
-            keyAlias = "halo"
-            keyPassword = local.getProperty("halo.keystore.password")
+            local.getProperty("aureola.keystore")?.let { storeFile = file(it) }
+            storePassword = local.getProperty("aureola.keystore.password")
+            keyAlias = "aureola"
+            keyPassword = local.getProperty("aureola.keystore.password")
         }
     }
 
@@ -59,7 +59,7 @@ android {
 
 dependencies {
     // Opens the app in Chrome as a Trusted Web Activity: full screen, Chrome's own speech, voice and
-    // notifications, with Halo's icon, splash and name.
+    // notifications, with Aureola's icon, splash and name.
     implementation("com.google.androidbrowserhelper:androidbrowserhelper:2.5.0")
     // The link to the PC (WebSocket) and file transfers.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

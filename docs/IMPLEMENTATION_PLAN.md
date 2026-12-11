@@ -1,14 +1,14 @@
-# Halo — Implementation Plan
+# Aureola — Implementation Plan
 
 > A personal "Jarvis" for Windows 11: an AI agent written in Rust that sees, talks, browses, codes and
 > operates the whole computer, with a living, animated interface. Built to be light at rest, cheap to run,
 > and safe by default.
 
-Status: draft v1 · 2026-12-08 · replaces the old Halo (dock + widgets), which was deleted.
+Status: draft v1 · 2026-12-08 · replaces the old Aureola (dock + widgets), which was deleted.
 Progress: Phase 0 done; Phase 1 built (§21); Phase 2 built (§22), its exit check (a day on the HUD) in progress.
 
 > **Current truth (2026-12-11):** §§0–20 below are the original draft and parts of it were
-> superseded by what got built: Halo is one `Halo.exe` window (egui, brain in-process — no tray,
+> superseded by what got built: Aureola is one `Aureola.exe` window (egui, brain in-process — no tray,
 > no always-on daemon, no installer), the browser is its own WebView2 panel, and the model layer
 > is multi-provider (Gemini first, then Claude/OpenAI/DeepSeek keys). Read `README.md` (the user
 > manual) and `AGENTS.md` (how to work here, and the status list) for the product as it is;
@@ -18,7 +18,7 @@ Progress: Phase 0 done; Phase 1 built (§21); Phase 2 built (§22), its exit che
 
 ## 0. TL;DR
 
-- **One always-on Rust daemon** (`halo-daemon`) is the brain: agent loop, Gemini client, tools, memory, safety.
+- **One always-on Rust daemon** (`aureola-daemon`) is the brain: agent loop, Gemini client, tools, memory, safety.
   It idles at roughly 30 MB RAM and ~0% CPU.
 - **Many faces** talk to it over a local socket: an animated **HUD** (Tauri 2 + Svelte 5 + WebGPU shaders),
   a **terminal client** (like Claude Code), **voice**, and later your **phone**.
@@ -31,7 +31,7 @@ Progress: Phase 0 done; Phase 1 built (§21); Phase 2 built (§22), its exit che
   screenshots, tool-result trimming, a live cost meter and a daily budget cap.
 - **Safe by design**: permission tiers, approval cards, Recycle Bin instead of delete, an undo journal,
   an audit log, a global kill switch, and web content always treated as untrusted.
-- **Halo is also an MCP server**, so Claude Code (and anything else) can borrow its browser and PC tools —
+- **Aureola is also an MCP server**, so Claude Code (and anything else) can borrow its browser and PC tools —
   this is how it helps with your bigger project.
 
 ---
@@ -50,14 +50,14 @@ Progress: Phase 0 done; Phase 1 built (§21); Phase 2 built (§22), its exit che
    snapshots, trimming), not by switching models. Measure cost per *completed task*, never per request.
 6. **Safe by default, autonomous by choice.** Reads are free, writes are reversible, anything destructive
    or outward-facing asks first unless you widened the policy for that scope.
-7. **Show, don't hide.** When Halo acts, you see it: a ghost cursor, highlighted elements, a live browser
+7. **Show, don't hide.** When Aureola acts, you see it: a ghost cursor, highlighted elements, a live browser
    view, a timeline. Animation is a feature, not decoration — it is how you trust an agent.
 
 ---
 
 ## 2. What we borrow from existing projects (and what we do differently)
 
-| Project | Idea we take | What Halo does differently |
+| Project | Idea we take | What Aureola does differently |
 |---|---|---|
 | Claude Code | Agent loop, file/grep/edit/bash tools, sub-agents, skills, permission modes, MCP | Lives on the desktop, has voice + HUD, drives native apps |
 | Playwright MCP / browser-use | Browser control through the **accessibility snapshot with element refs** (cheap, no vision) | Same model reused for **native Windows apps** via UI Automation |
@@ -67,7 +67,7 @@ Progress: Phase 0 done; Phase 1 built (§21); Phase 2 built (§22), its exit che
 | Lively / Rainmeter | Rich, always-there desktop visuals | Visuals driven by agent state, not static widgets |
 
 The differentiator: **one mental model for the web and the desktop** (snapshot → refs → actions),
-**visible agency** (ghost cursor, live views), and **Halo-as-MCP-server** so other agents can use it.
+**visible agency** (ghost cursor, live views), and **Aureola-as-MCP-server** so other agents can use it.
 
 ---
 
@@ -75,7 +75,7 @@ The differentiator: **one mental model for the web and the desktop** (snapshot �
 
 ```
                          ┌───────────────────────────────────────────────┐
-  Faces (clients)        │                 halo-daemon (Rust, tokio)      │
+  Faces (clients)        │                 aureola-daemon (Rust, tokio)      │
  ┌──────────────┐  WS/   │  ┌──────────┐  ┌──────────┐  ┌──────────────┐  │
  │ HUD (Tauri)  │◄──────►│  │ Gateway  │─►│  Agent   │─►│ Tool registry │──┼─► Windows (UIA, input, apps, power)
  ├──────────────┤ JSON-  │  │ (auth,   │  │  runtime │  │  + policy     │──┼─► Browser (Chrome/Edge via CDP)
@@ -102,18 +102,18 @@ Explicitly **out**: any LLM router, Anthropic/OpenAI providers, local LLMs.
 ### Processes
 | Process | Lifetime | Why separate |
 |---|---|---|
-| `halo-daemon` | always on (auto-start, tray) | the brain; must never die because a UI crashed |
-| `halo-hud` | on demand, closes to zero | webview memory is freed when hidden |
-| `halo` (CLI/TUI) | per use | terminal workflow, scripting, SSH |
+| `aureola-daemon` | always on (auto-start, tray) | the brain; must never die because a UI crashed |
+| `aureola-hud` | on demand, closes to zero | webview memory is freed when hidden |
+| `aureola` (CLI/TUI) | per use | terminal workflow, scripting, SSH |
 | Chrome/Edge (dedicated profile) | on demand, auto-closes after idle | isolation from your personal browser |
-| `halo-overlay` | while acting | transparent click-through window for the ghost cursor & highlights |
+| `aureola-overlay` | while acting | transparent click-through window for the ghost cursor & highlights |
 
 ### IPC
 - **WebSocket JSON-RPC 2.0 on `127.0.0.1`** with a random per-install token stored in the user profile
   (named pipe as a later hardening). One protocol for HUD, CLI, voice and phone bridge.
 - Methods: `session.start`, `session.send`, `run.cancel`, `approval.respond`, `tools.list`,
   `config.get/set`, `memory.search`, `cost.summary`. Server push: every agent event.
-- The protocol types live in `halo-protocol` and are exported to TypeScript with `ts-rs`, so the HUD
+- The protocol types live in `aureola-protocol` and are exported to TypeScript with `ts-rs`, so the HUD
   is type-checked against the daemon.
 
 ---
@@ -121,25 +121,25 @@ Explicitly **out**: any LLM router, Anthropic/OpenAI providers, local LLMs.
 ## 4. Repository layout
 
 ```
-halo/
+aureola/
 ├─ Cargo.toml                 workspace
 ├─ crates/
-│  ├─ halo-core/              config, paths, errors, ids, time, shared types
-│  ├─ halo-protocol/          IPC messages + events (serde, ts-rs export)
-│  ├─ halo-gemini/            Gemini API client: streaming, function calling, caching, Live API, pricing, token accounting
-│  ├─ halo-agent/             agent loop, context manager, compaction, sub-agents, planner, skills loader
-│  ├─ halo-tools/             Tool trait, registry, schema gen, result trimming, built-in generic tools
-│  ├─ halo-safety/            policy engine, tiers, approvals, audit log, undo journal, injection guards
-│  ├─ halo-win/               Windows: UIA, input, windows, processes, apps, power, audio, clipboard, toasts
-│  ├─ halo-browser/           CDP driver, snapshots with refs, actions, screencast, downloads guard
-│  ├─ halo-code/              repo tools: read/grep/glob/edit/patch, git, run commands, diagnostics
-│  ├─ halo-mcp/               MCP client (connect to servers) + MCP server facade (expose Halo tools)
-│  ├─ halo-memory/            SQLite store, embeddings, vector search, facts/episodes/projects
-│  ├─ halo-voice/             mic capture, VAD, wake word, STT, TTS, barge-in
-│  └─ halo-scheduler/         cron jobs, triggers (file, time, window, clipboard), background missions
+│  ├─ aureola-core/              config, paths, errors, ids, time, shared types
+│  ├─ aureola-protocol/          IPC messages + events (serde, ts-rs export)
+│  ├─ aureola-gemini/            Gemini API client: streaming, function calling, caching, Live API, pricing, token accounting
+│  ├─ aureola-agent/             agent loop, context manager, compaction, sub-agents, planner, skills loader
+│  ├─ aureola-tools/             Tool trait, registry, schema gen, result trimming, built-in generic tools
+│  ├─ aureola-safety/            policy engine, tiers, approvals, audit log, undo journal, injection guards
+│  ├─ aureola-win/               Windows: UIA, input, windows, processes, apps, power, audio, clipboard, toasts
+│  ├─ aureola-browser/           CDP driver, snapshots with refs, actions, screencast, downloads guard
+│  ├─ aureola-code/              repo tools: read/grep/glob/edit/patch, git, run commands, diagnostics
+│  ├─ aureola-mcp/               MCP client (connect to servers) + MCP server facade (expose Aureola tools)
+│  ├─ aureola-memory/            SQLite store, embeddings, vector search, facts/episodes/projects
+│  ├─ aureola-voice/             mic capture, VAD, wake word, STT, TTS, barge-in
+│  └─ aureola-scheduler/         cron jobs, triggers (file, time, window, clipboard), background missions
 ├─ apps/
 │  ├─ daemon/                 binary: wires everything, tray icon, auto-start, single instance
-│  ├─ cli/                    binary: `halo` chat/TUI (ratatui) + one-shot commands
+│  ├─ cli/                    binary: `aureola` chat/TUI (ratatui) + one-shot commands
 │  ├─ overlay/                binary: ghost cursor + highlight layer (winit + wgpu, tiny)
 │  └─ hud/                    Tauri 2 app + Svelte 5 frontend
 ├─ skills/                    built-in skills (markdown + optional scripts)
@@ -169,7 +169,7 @@ halo/
 
 ---
 
-## 5. The agent runtime (`halo-agent`)
+## 5. The agent runtime (`aureola-agent`)
 
 ### Core traits
 ```rust
@@ -201,7 +201,7 @@ pub trait LlmProvider: Send + Sync {
 
 ### Context management
 - Stable prefix for caching (see §6). Never put timestamps or random ids in the system prompt.
-- Old tool results are summarized and dropped instead of resent forever (Halo's own compaction step,
+- Old tool results are summarized and dropped instead of resent forever (Aureola's own compaction step,
   run by the same Gemini model when the context passes a threshold).
 - **Sub-agents**: a parent can spawn workers with a narrower toolset, a low thinking level and their own
   context ("read these 40 files and summarize", "search 5 sites"). Only their summaries come back.
@@ -216,19 +216,19 @@ pub trait LlmProvider: Send + Sync {
 
 ---
 
-## 6. AI model: Google Gemini (`halo-gemini`)
+## 6. AI model: Google Gemini (`aureola-gemini`)
 
-**Decision: Halo uses Google Gemini, and only Gemini. There is no LLM router.** One model id lives in
+**Decision: Aureola uses Google Gemini, and only Gemini. There is no LLM router.** One model id lives in
 the config and every request uses it: the agent loop, sub-agents, summaries and vision. Voice uses the
 Gemini Live API (see §11). You pick the model in the config. When it is busy (503) or out of quota (429), the request moves at once to the next one in `gemini.fallback_models` (see "One app", at the end).
 
-Google has no official Gemini SDK for Rust, so `halo-gemini` is our own thin, well-tested client over the
+Google has no official Gemini SDK for Rust, so `aureola-gemini` is our own thin, well-tested client over the
 Gemini REST API (`models/{model}:streamGenerateContent?alt=sse`, key in the `x-goog-api-key` header) and
 the Live API (WebSocket). Community crates exist, but owning the client gives full control over
 streaming, function calling and cost accounting.
 
 ### Which Gemini model (Google's models and pricing pages, checked 2026-12-08)
-| Model id | Status | Price per 1M tokens (in / out) | Free tier | Role in Halo |
+| Model id | Status | Price per 1M tokens (in / out) | Free tier | Role in Aureola |
 |---|---|---|---|---|
 | **`gemini-3.8-flash`** | Stable | $0.75 / $3.75 until 2026-12-31, then **$1.50 / $7.50** | yes | **Default.** Agent loop, tools, browser, desktop, code |
 | `gemini-4-carbon` | newest family | $4.00 / $20.00 | no | Optional manual switch in Settings for the hardest work |
@@ -240,14 +240,14 @@ it comes from the config, and the daemon checks it against `models.list` at star
 ### Cost levers (in order of impact)
 1. **Free tier first.** Development and light daily use can run on the free tier (with its rate limits).
    ⚠ Google's terms for unpaid usage allow your prompts to be used to improve its products: turn on
-   billing before sending private code or personal files. Halo shows which tier is active.
+   billing before sending private code or personal files. Aureola shows which tier is active.
 2. **Context caching.** Gemini caches repeated prompt prefixes automatically (implicit caching): keep the
    system prompt and tool declarations byte-for-byte stable and first. Read `cachedContentTokenCount` from
    `usageMetadata` on every response and alert when it drops to zero. Explicit `cachedContents` only for
    long sessions, because their storage is billed per hour.
 3. **Snapshots, not screenshots**: browser and desktop are read as compact accessibility trees with refs.
    Screenshots (vision) only as a fallback for canvas/games/unlabeled UIs.
-4. **Send fewer tools.** Gemini has no built-in tool search, so Halo sends core tools plus a `find_tools`
+4. **Send fewer tools.** Gemini has no built-in tool search, so Aureola sends core tools plus a `find_tools`
    tool; other tool groups (browser, code, MCP servers) are added only when the task needs them.
 5. **Result trimming**: no tool may return more than N tokens; the rest is stored and paged.
 6. **Thinking level per task**: low for chat and simple commands, higher for coding and missions
@@ -268,7 +268,7 @@ it comes from the config, and the daemon checks it against `models.list` at star
   and handle each one.
 - **Structured output** (`responseMimeType: application/json` + a JSON schema) for planners and extractors.
 - **Built-in tools** (Google Search grounding, URL context, code execution): check whether the chosen model
-  accepts them together with function declarations. If not, `web_search` is a Halo tool that makes its own
+  accepts them together with function declarations. If not, `web_search` is a Aureola tool that makes its own
   separate grounded Gemini call.
 - **Rate limits**: retry 429/503 with exponential backoff and show "waiting for Gemini" in the HUD.
 - **Untrusted content**: page/file text goes inside clearly marked data blocks; the system instruction says
@@ -301,7 +301,7 @@ docs, images (OCR); create docs/markdown/spreadsheets; bulk operations with prev
 **Code (Claude-Code-like)** — open a repo; read/grep/glob; edit with diffs; run builds/tests/linters;
 fix failing builds; git status/diff/commit✱/branch; push✱/PR✱ through MCP (GitHub); explain code.
 
-**Project copilot (for your bigger project)** — a *Project* = repo + docs + memory. Halo writes specs,
+**Project copilot (for your bigger project)** — a *Project* = repo + docs + memory. Aureola writes specs,
 ADRs, task breakdowns, keeps a living architecture doc, reviews diffs, and can hand tasks to Claude Code.
 
 **Integrations via MCP** — GitHub, Google Calendar/Gmail, Notion, Slack, Spotify, Home Assistant, databases…
@@ -316,12 +316,12 @@ appears in Downloads → sort it; a build fails → explain it), recorded routin
 
 ---
 
-## 8. Browser control (`halo-browser`)
+## 8. Browser control (`aureola-browser`)
 
-> **Superseded (2026-12-08):** Halo does not drive Chrome or Edge. It has its own browser, a panel inside its
-> window; see "Phase 4 (browser inside Halo)" at the end. The guards below still apply.
+> **Superseded (2026-12-08):** Aureola does not drive Chrome or Edge. It has its own browser, a panel inside its
+> window; see "Phase 4 (browser inside Aureola)" at the end. The guards below still apply.
 
-- Launch Chrome or Edge with a **dedicated Halo profile** and `--remote-debugging-port`, controlled through
+- Launch Chrome or Edge with a **dedicated Aureola profile** and `--remote-debugging-port`, controlled through
   CDP (`chromiumoxide`). Your personal browser is never touched unless you opt in later (extension bridge).
 - **Snapshot**: a pruned accessibility tree (role, name, value, state) where every interactive node gets a
   short ref (`e12`). Typical page: 1–4k tokens instead of a 1.5k-token screenshot that is far less precise.
@@ -330,9 +330,9 @@ appears in Downloads → sort it; a build fails → explain it), recorded routin
 - **Live view**: CDP screencast frames streamed to the HUD, with the target element highlighted.
 - **Guards**: downloads land in a quarantine folder✱; password/credit-card fields are never typed into;
   cross-site form submits ask; every page text is wrapped as *untrusted content* (prompt-injection defense).
-- Sessions persist logins you make yourself in the Halo profile.
+- Sessions persist logins you make yourself in the Aureola profile.
 
-## 9. Windows control (`halo-win`) and the overlay
+## 9. Windows control (`aureola-win`) and the overlay
 
 - **UI Automation** (`uiautomation` crate) builds the same ref-based snapshot for native apps, so the
   agent uses one vocabulary everywhere.
@@ -340,7 +340,7 @@ appears in Downloads → sort it; a build fails → explain it), recorded routin
 - **Capture** via `xcap` (per monitor/window) for the vision fallback.
 - **Overlay app** (`winit` + `wgpu`, transparent, click-through, always on top): ghost cursor that glides
   to the target with easing, pulse ring on click, glowing box around the element being read/edited,
-  caption "Halo is typing in Notepad…". Pressing **Esc twice** or the kill hotkey stops all actions.
+  caption "Aureola is typing in Notepad…". Pressing **Esc twice** or the kill hotkey stops all actions.
 - Runs as a normal user process (no admin). Admin-only operations are delegated to an elevated helper
   that asks Windows UAC each time.
 
@@ -358,12 +358,12 @@ overlay (§9) is already pure Rust/wgpu, so we keep that door open.
 | Surface | Description |
 |---|---|
 | **The Core (orb)** | A WebGPU shader sphere: particles + rings. States with distinct motion and color: *idle* (slow breathing), *listening* (reacts to mic amplitude in real time), *thinking* (orbiting arcs), *acting* (pulses toward the overlay cursor), *speaking* (waveform driven by TTS audio), *error*, *needs approval* (amber). |
-| **Command bar** | `Alt+Space`: a centered glass bar that blooms from the orb; type or hold to talk; suggestions and recent missions. |
+| **Command bar** | `Alt+Shift+Space`: a centered glass bar that blooms from the orb; type or hold to talk; suggestions and recent missions. |
 | **Activity timeline** | Each step animates in as a card (tool icon, short title, duration, cost); expandable to raw input/output. |
 | **Approval cards** | Slide in with what/why/impact; buttons *Allow once*, *Always for this scope*, *Deny*. Hotkeys. |
 | **Live views** | Browser screencast, terminal output, diff viewer for code edits. |
 | **Mission control** | Full-screen dashboard: running missions, schedules, MCP servers, memory, cost graphs. |
-| **Boot sequence** | First open of the day: short "systems online" animation that lists what Halo checked (calendar, builds, mail). Skippable. |
+| **Boot sequence** | First open of the day: short "systems online" animation that lists what Aureola checked (calendar, builds, mail). Skippable. |
 | **Mini mode** | The orb docks to a screen corner as a small, draggable living dot. |
 
 ### Motion system
@@ -375,13 +375,13 @@ overlay (§9) is already pure Rust/wgpu, so we keep that door open.
 
 ---
 
-## 11. Voice (`halo-voice`)
+## 11. Voice (`aureola-voice`)
 
 Voice runs on the **Gemini Live API** (`gemini-3.8-live`, WebSocket): Gemini hears and speaks natively,
 so there is no separate speech-to-text or text-to-speech engine to install.
 
 - Pipeline: `cpal` mic → resample to 16 kHz PCM → **local VAD + wake word** (small ONNX models via `ort`;
-  nothing leaves the PC until you say "Halo" or hold the push-to-talk key) → Live API session → spoken
+  nothing leaves the PC until you say "Aureola" or hold the push-to-talk key) → Live API session → spoken
   reply streamed to the speakers.
 - The Live session gets the **same tool registry** through function calling, so "abre o Spotify" by voice
   runs the same tools, approvals and audit log as typed commands. Long tasks are handed to the normal agent
@@ -391,7 +391,7 @@ so there is no separate speech-to-text or text-to-speech engine to install.
 - PT-BR and English.
 - The orb is driven by input and output audio levels.
 
-## 12. Memory (`halo-memory`)
+## 12. Memory (`aureola-memory`)
 
 | Kind | Example | Storage |
 |---|---|---|
@@ -406,14 +406,14 @@ so there is no separate speech-to-text or text-to-speech engine to install.
 - The agent proposes memories; you can see, edit and delete them in Mission Control.
 - Memory never stores secrets; a filter rejects tokens, keys and passwords.
 
-## 13. Safety (`halo-safety`)
+## 13. Safety (`aureola-safety`)
 
 | Tier | Examples | Default |
 |---|---|---|
 | **T0 read** | read files, snapshots, search, list processes | allowed |
 | **T1 reversible write** | create/move files in allowed folders, type into an app, open a URL | allowed in Act mode inside scope, otherwise ask |
 | **T2 destructive / outward** | delete (→ Recycle Bin), kill process, shutdown, send message/email, git push, submit forms, install software | always ask (can be pre-approved per scope) |
-| **T3 forbidden** | typing passwords or payment data, buying, moving money, disabling security tools, editing Halo's own policy | never — Halo tells you to do it yourself |
+| **T3 forbidden** | typing passwords or payment data, buying, moving money, disabling security tools, editing Aureola's own policy | never — Aureola tells you to do it yourself |
 
 - **Undo journal**: every T1/T2 file operation records how to revert it; "undo last action" is a command.
 - **Audit log**: append-only, shows every tool call with inputs, approval source and result.
@@ -426,8 +426,8 @@ so there is no separate speech-to-text or text-to-speech engine to install.
 
 - **MCP client**: add servers in Mission Control (stdio or HTTP). Their tools join the registry with a
   tier you assign (default T2 for unknown servers).
-- **Halo as MCP server**: exposes `browser_*`, `desktop_*`, `screen_*`, `memory_*` tools so Claude Code or
-  other agents can use Halo's hands. This is the bridge to your bigger project.
+- **Aureola as MCP server**: exposes `browser_*`, `desktop_*`, `screen_*`, `memory_*` tools so Claude Code or
+  other agents can use Aureola's hands. This is the bridge to your bigger project.
 - **Skills**: a folder with `SKILL.md` (when to use + steps) and optional scripts. Loaded on demand.
 - **WASM plugins (later)**: third-party tools in a sandbox (`wasmtime` component model) with declared
   capabilities.
@@ -465,17 +465,17 @@ Estimates assume part-time solo work with Claude Code helping. Each phase ends w
 
 | # | Phase | Main deliverables | Done when |
 |---|---|---|---|
-| 0 | **Foundation** (1 wk) | workspace, `halo-core`, `halo-protocol`, daemon skeleton (tray, auto-start, single instance, logs), WebSocket gateway, CLI connects, CI | `halo ping` answers from the daemon; logs and config work |
-| 1 | **Brain** (2 wk) | `halo-gemini` (Gemini streaming + function calling + thought signatures, pricing), agent loop, event store, file read/list/search + shell (with approval), CLI chat, cost meter, keyring | From the CLI: "list the 10 biggest files in Downloads" works and shows its cost |
-| 2 | **Face** (2–3 wk) | HUD (Tauri, then native egui), the Core orb with states, command bar (`Alt+Space`), timeline, approval cards, mini mode | You use the HUD instead of the CLI for a day |
+| 0 | **Foundation** (1 wk) | workspace, `aureola-core`, `aureola-protocol`, daemon skeleton (tray, auto-start, single instance, logs), WebSocket gateway, CLI connects, CI | `aureola ping` answers from the daemon; logs and config work |
+| 1 | **Brain** (2 wk) | `aureola-gemini` (Gemini streaming + function calling + thought signatures, pricing), agent loop, event store, file read/list/search + shell (with approval), CLI chat, cost meter, keyring | From the CLI: "list the 10 biggest files in Downloads" works and shows its cost |
+| 2 | **Face** (2–3 wk) | HUD (Tauri, then native egui), the Core orb with states, command bar (`Alt+Shift+Space`), timeline, approval cards, mini mode | You use the HUD instead of the CLI for a day |
 | 3 | **Hands on Windows** (2–3 wk) | apps/windows/processes/power/audio tools, UIA snapshots + actions, overlay with ghost cursor, undo journal, Recycle Bin | "Open Notepad, write a shopping list and save it on the Desktop" works visibly |
-| 4 | **Browser** (2–3 wk) | Halo's own browser in a panel of its window (WebView2; see "Phase 4" below), page reading with numbered elements, real clicks and keys, questions with buttons (`ask_user`), password and messaging guards, web research sub-agents | "Open Meta AI, I sign in, you carry on" works; "Search X on three sites and give me a table with sources" works |
-| 5 | **Coder** (3 wk) | code tools, git, run/fix loop, Projects, spec writer, **Halo MCP server** | Halo fixes a failing build in a real repo; Claude Code drives Halo's browser through MCP. *Built 2026-12-10, see "Phase 5" below.* |
-| 6 | **Memory & skills** (2 wk) | memory store + search, memory UI, skills loader, save-as-skill | Halo remembers project facts across days and replays a saved skill |
+| 4 | **Browser** (2–3 wk) | Aureola's own browser in a panel of its window (WebView2; see "Phase 4" below), page reading with numbered elements, real clicks and keys, questions with buttons (`ask_user`), password and messaging guards, web research sub-agents | "Open Meta AI, I sign in, you carry on" works; "Search X on three sites and give me a table with sources" works |
+| 5 | **Coder** (3 wk) | code tools, git, run/fix loop, Projects, spec writer, **Aureola MCP server** | Aureola fixes a failing build in a real repo; Claude Code drives Aureola's browser through MCP. *Built 2026-12-10, see "Phase 5" below.* |
+| 6 | **Memory & skills** (2 wk) | memory store + search, memory UI, skills loader, save-as-skill | Aureola remembers project facts across days and replays a saved skill |
 | 7 | **Voice** (2–3 wk) | push-to-talk, Gemini Live API session with tools, barge-in, local wake word, orb audio reactivity | A full spoken conversation that controls the PC |
 | 8 | **Integrations & automation** (2–3 wk) | MCP client + catalog UI, scheduler, triggers, missions, phone bridge (Telegram bot) | A morning briefing runs on schedule; you trigger a task from your phone |
-| 9 | **Polish & ship** (2 wk) | installer (MSI/NSIS), auto-update, onboarding, settings, perf pass, docs | Fresh Windows install → working Halo in < 5 minutes |
-| 10 | **Moonshots** | teach-by-demonstration (record → skill), self-extension (Halo writes, tests and proposes its own tools), proactive "watch mode", multi-monitor HUD | — |
+| 9 | **Polish & ship** (2 wk) | installer (MSI/NSIS), auto-update, onboarding, settings, perf pass, docs | Fresh Windows install → working Aureola in < 5 minutes |
+| 10 | **Moonshots** | teach-by-demonstration (record → skill), self-extension (Aureola writes, tests and proposes its own tools), proactive "watch mode", multi-monitor HUD | — |
 
 ---
 
@@ -505,33 +505,33 @@ the components in §3 are confirmed.
 Still open:
 1. **Monthly budget and tier.** Free tier only, or billing on (needed for private code/files and higher limits)?
 2. **Face stack.** Tauri + Svelte + WebGPU (recommended) vs. pure-Rust UI.
-3. **Browser.** Chrome or Edge for the dedicated Halo profile.
+3. **Browser.** Chrome or Edge for the dedicated Aureola profile.
 4. **Languages.** Voice and UI in PT-BR, English, or both.
 5. **The bigger project.** What it is (stack, repo) — Phase 5 will be shaped around it.
 
 ## 20. First sprint (Phase 0, concrete)
 
-1. `cargo new` workspace with `halo-core`, `halo-protocol`, `halo-client`, `apps/daemon`, `apps/cli`;
+1. `cargo new` workspace with `aureola-core`, `aureola-protocol`, `aureola-client`, `apps/daemon`, `apps/cli`;
    no toolchain pin (dev machine builds with stable-gnu/MinGW, CI with stable-msvc), `.editorconfig`,
    `.gitattributes` (`* text=auto eol=lf`).
-2. `halo-core`: config (TOML, atomic save, corrupt-file recovery), paths (`%APPDATA%\Halo`), error type.
+2. `aureola-core`: config (TOML, atomic save, corrupt-file recovery), paths (`%APPDATA%\Aureola`), error type.
 3. Daemon: tokio main, tracing to rotating files, single-instance lock, tray icon (quit/open logs),
    auto-start toggle.
 4. Gateway: axum WebSocket on 127.0.0.1, token auth, JSON-RPC `ping` and `events.subscribe`.
-5. CLI: `halo ping`, `halo logs`, connects with the token.
+5. CLI: `aureola ping`, `aureola logs`, connects with the token.
 6. CI on `windows-latest`: fmt, clippy, test, build.
-7. Exit check: daemon idles ≤ 40 MB, `halo ping` < 10 ms round-trip.
+7. Exit check: daemon idles ≤ 40 MB, `aureola ping` < 10 ms round-trip.
 
 ## 21. Phase 1 (brain): what was built
 
-Built 2026-12-08. New crates: `halo-gemini`, `halo-tools`, `halo-agent`; CLI `chat`, `ask`, `key`, `cost`.
+Built 2026-12-08. New crates: `aureola-gemini`, `aureola-tools`, `aureola-agent`; CLI `chat`, `ask`, `key`, `cost`.
 Exit check met with a fake Gemini server in the tests (biggest files, approvals, retries, cancel, budgets);
 the real check ("list the 10 biggest files in Downloads") needs the user's API key.
 
 **Gemini API (docs checked 2026-12-08).** Google's docs moved to `aistudio.google.com` and now call
 `generateContent` "legacy", recommending the newer **Interactions API**. `generateContent` and
 `streamGenerateContent` are still fully supported, so Phase 1 uses them: they are documented in detail,
-stateless (Halo owns the history and its thought signatures) and simple to test. Revisit Interactions when
+stateless (Aureola owns the history and its thought signatures) and simple to test. Revisit Interactions when
 a feature needs it (server-side history, background runs) or when Google announces an end date.
 What the client does:
 - `POST /v1beta/models/{model}:streamGenerateContent?alt=sse`, key in `x-goog-api-key`; the model id is
@@ -552,11 +552,11 @@ together. Limits: `agent.max_steps`, `agent.max_cost_per_run_usd`, `agent.max_co
 Cancel (Ctrl+C) and failures leave a valid history behind, so the next message in the session still works.
 
 **Differences from the plan, for now:**
-- **No SQLite yet.** Each session is an append-only JSONL file in `%LOCALAPPDATA%\Halo\sessions\` (messages,
+- **No SQLite yet.** Each session is an append-only JSONL file in `%LOCALAPPDATA%\Aureola\sessions\` (messages,
   tool calls, approvals, usage): it is the audit log. Daily totals are in `costs.json` (120 days). SQLite
   comes with memory (Phase 6), when search over history is needed.
-- **No `halo-safety` crate yet.** The tiers live in `halo-tools` (`Read` allowed, `Write`/`Danger` ask,
-  `Forbidden` denied) and approvals in `halo-agent` (10-minute timeout, then declined). The crate is split
+- **No `aureola-safety` crate yet.** The tiers live in `aureola-tools` (`Read` allowed, `Write`/`Danger` ask,
+  `Forbidden` denied) and approvals in `aureola-agent` (10-minute timeout, then declined). The crate is split
   out when Phase 3 brings scopes and the undo journal.
 - **Arguments are checked by typed structs** (`serde`, `deny_unknown_fields`) instead of `schemars` +
   a separate validator; a bad argument goes back to the model as an error.
@@ -564,13 +564,13 @@ Cancel (Ctrl+C) and failures leave a valid history behind, so the next message i
 
 ## 22. Phase 2 (face): what was built
 
-Built 2026-12-08. New: `apps/hud` (`halo-hud`, Tauri 2 + Svelte 5 + TypeScript + Vite), `crates/halo-build`.
+Built 2026-12-08. New: `apps/hud` (`aureola-hud`, Tauri 2 + Svelte 5 + TypeScript + Vite), `crates/aureola-build`.
 Protocol 3 adds `session.list` and `session.transcript`; `run_started` carries the request text.
 
-**How the pieces talk.** The HUD never sees the gateway token: its Rust side connects with `halo-client`
-(starting the daemon if needed), forwards events to the page (`halo-event`) and exposes commands. One HUD
-process at a time (single-instance plugin). The daemon owns `Alt+Space` (`RegisterHotKey` on the tray
-thread; `[hud] hotkey` in the config) and the tray's left click: both run `halo-hud.exe --toggle`. The HUD
+**How the pieces talk.** The HUD never sees the gateway token: its Rust side connects with `aureola-client`
+(starting the daemon if needed), forwards events to the page (`aureola-event`) and exposes commands. One HUD
+process at a time (single-instance plugin). The daemon owns `Alt+Shift+Space` (`RegisterHotKey` on the tray
+thread; `[hud] hotkey` in the config) and the tray's left click: both run `aureola-hud.exe --toggle`. The HUD
 quits after 10 minutes hidden and idle, and when the daemon shuts down.
 
 **Reopening.** The daemon keeps each conversation's events in memory (50 conversations, 4000 events each;
@@ -592,17 +592,17 @@ live events meanwhile, then applies only those newer than the transcript's `last
 **Differences from the plan, for now:**
 - **WebGL2, not WebGPU**: WebView2 has both, but WebGL2 is enough for one fragment shader and is simpler.
 - **No live views, mission control, boot sequence or sounds**: they come with the phases that need them.
-- **Approvals are Allow/Deny only**; "always for this scope" comes with `halo-safety` (Phase 3).
+- **Approvals are Allow/Deny only**; "always for this scope" comes with `aureola-safety` (Phase 3).
 - **UI text is Brazilian Portuguese** (one module, `ui/src/lib/text.ts`); daemon messages are still in
   English. Decision §19.4 stays open.
-- **Types are generated**: `ts-rs` writes the page's TypeScript types from `halo-protocol` during
+- **Types are generated**: `ts-rs` writes the page's TypeScript types from `aureola-protocol` during
   `cargo test`; CI fails if the committed ones are stale.
 
 **Windows build notes.**
 - Every exe that pulls in the tray menu or Tauri imports `TaskDialogIndirect`, which needs Common Controls
   v6 and so an application manifest; without it Windows refuses to start the program (`0xC0000139`).
-  `halo-build` embeds it. On GNU, gcc always links MinGW's `default-manifest.o` and ld will not merge a
-  second manifest, so `halo-build` compiles Halo's manifest into a file of that name and puts it first on
+  `aureola-build` embeds it. On GNU, gcc always links MinGW's `default-manifest.o` and ld will not merge a
+  second manifest, so `aureola-build` compiles Aureola's manifest into a file of that name and puts it first on
   gcc's search path (`-B`).
 - GNU builds of the HUD load WebView2 through `WebView2Loader.dll`, which the installer copies next to
   the exe (MSVC builds link it in).
@@ -614,18 +614,18 @@ pure Rust: `eframe`/`egui` with the glow (OpenGL) renderer, the same orb shader 
 paint callback, Markdown through `egui_commonmark`. Svelte, Vite, Tauri, Node and `ts-rs` are gone (and
 with them WebView2 and its loader DLL). The panel became a compact bar (640 px wide, near the top of the
 screen under the mouse): an orb, the input, and the answer opening below it; clicking elsewhere closes
-it, leaving the corner orb while Halo works. One HUD process at a time (named mutex; a second launch
+it, leaving the corner orb while Aureola works. One HUD process at a time (named mutex; a second launch
 signals the first through named events), and the daemon lets it take the foreground
-(`AllowSetForegroundWindow`). Debug daemons accept `HALO_DEV_GEMINI_URL` to run the HUD against a fake
+(`AllowSetForegroundWindow`). Debug daemons accept `AUREOLA_DEV_GEMINI_URL` to run the HUD against a fake
 Gemini.
 
 ## 23. Phase 3 (hands on Windows): what was built
 
-Built 2026-12-08. New tools in `halo-tools` (23 in all) and a safety floor; the separate `halo-win` and
-`halo-safety` crates of §4 stayed modules of `halo-tools` for now (`desktop`, `system`, `edit`, `journal`,
+Built 2026-12-08. New tools in `aureola-tools` (23 in all) and a safety floor; the separate `aureola-win` and
+`aureola-safety` crates of §4 stayed modules of `aureola-tools` for now (`desktop`, `system`, `edit`, `journal`,
 `recycle`, `safety`).
 
-**Decision: Halo acts without asking** (`[safety] ask = "never"`, the user's choice), with a floor that no
+**Decision: Aureola acts without asking** (`[safety] ask = "never"`, the user's choice), with a floor that no
 setting lowers:
 - Tiers are now Read, Write, Danger, **Message** and Forbidden. `ask = "risky"` also asks before Danger
   (commands, deletes, closing windows, ending processes, power); `"always"` before anything but reading.
@@ -637,7 +637,7 @@ setting lowers:
   drive root, changing the profile folder itself, ending core processes (`lsass`, `csrss`, `svchost`…).
   The shell check reads the command as text: it is a floor against accidents, not a sandbox.
 - **Deletes go to the Recycle Bin** (`SHFileOperationW` with `FOF_ALLOWUNDO`); drives without a bin are
-  refused. Halo notes the item's `$R`/`$I` pair in the bin, so undo moves it straight back.
+  refused. Aureola notes the item's `$R`/`$I` pair in the bin, so undo moves it straight back.
 - **Undo journal** (`journal.jsonl` + `undo\` copies, last 300 changes): writes (with the old content),
   new folders, copies, moves and deletes; `undo` takes them back newest first and stops at the first
   one it cannot take back.
@@ -668,14 +668,14 @@ window and focuses it.
 for shortcuts where reliable, and states the floor (Recycle Bin, never send without the user's OK).
 
 **Differences from the plan, for now:**
-- **No overlay or ghost cursor**: the real pointer moves; the orb shows that Halo is working. (Since
-  2026-12-09 Halo draws its own cursor over the screen; see "Halo's cursor" under Phase 4.)
+- **No overlay or ghost cursor**: the real pointer moves; the orb shows that Aureola is working. (Since
+  2026-12-09 Aureola draws its own cursor over the screen; see "Aureola's cursor" under Phase 4.)
 - **No audit log of its own**: each conversation's JSONL already records every tool call, its arguments
   and result; scoped approvals ("always in this folder") are not built.
-- **The exit check used a file Halo opens** rather than "save it on the Desktop", to keep tests off the
+- **The exit check used a file Aureola opens** rather than "save it on the Desktop", to keep tests off the
   user's Desktop. The Save As dialog (a window of its own) is not tested yet.
 
-**Exit check (2026-12-08).** With the real model (`gemini-3.8-flash`), Halo opened the file in Notepad,
+**Exit check (2026-12-08).** With the real model (`gemini-3.8-flash`), Aureola opened the file in Notepad,
 read the window and typed, until the free tier's 20 requests a day ran out. That run found two bugs, both
 fixed: a reference picked the window on top at the control's spot (another app) instead of the window it
 read, and the model wrote PowerShell's `` `n `` for a line break (the tool description now says what a line
@@ -689,86 +689,86 @@ run with the real model is still to do.
 
 ## One app (2026-12-08)
 
-**Decision (the user's): Halo is one ordinary app, `Halo.exe`.** It's a normal window, with a taskbar
-button, Alt+Tab and minimize, and closing it quits Halo. It replaces the daemon, the tray, the floating
+**Decision (the user's): Aureola is one ordinary app, `Aureola.exe`.** It's a normal window, with a taskbar
+button, Alt+Tab and minimize, and closing it quits Aureola. It replaces the daemon, the tray, the floating
 HUD and the installer.
 
 **The app**
-- The brain (`halo-daemon`, now a library) runs inside the app's process, on a small tokio runtime.
+- The brain (`aureola-daemon`, now a library) runs inside the app's process, on a small tokio runtime.
 - The window talks to the brain through the same local gateway the CLI uses.
-- `Halo.exe --headless` runs the brain without a window. `halo-cli` starts it that way when Halo isn't open.
-- Only one window runs per Halo home (a named mutex). Opening Halo again brings that window to the front.
+- `Aureola.exe --headless` runs the brain without a window. `aureola-cli` starts it that way when Aureola isn't open.
+- Only one window runs per Aureola home (a named mutex). Opening Aureola again brings that window to the front.
 
 **Gone**
 - Autostart and the "start with Windows" Run entry. On its first start, the app deletes the old entry.
 - The tray icon.
-- `gerar-app-halo.cmd` and `scripts\install.ps1`.
+- `gerar-app-aureola.cmd` and `scripts\install.ps1`.
 
 **Hotkeys**
-- Alt+Space brings Halo to the front, or minimizes it if it's already in front.
+- Alt+Shift+Space brings Aureola to the front, or minimizes it if it's already in front.
 - Ctrl+Alt+Backspace still stops everything.
 
 **Updating**
-- `Halo.exe` lives in `%LOCALAPPDATA%\Programs\Halo`.
+- `Aureola.exe` lives in `%LOCALAPPDATA%\Programs\Aureola`.
 - An update renames the running exe aside and copies in the new one.
 - The app notices the new file and offers **Atualizar**, which restarts into it.
 - When it runs from that folder, the app keeps its Start-menu shortcut pointing at itself.
 
 **Interface**
 - The top bar shows the orb and the status. The conversation is in the middle: your messages in bubbles on
-  the right, and Halo's answers as plain text with markdown, streamed.
+  the right, and Aureola's answers as plain text with markdown, streamed.
 - Steps show as small rows. An approval shows as an amber card.
 - The message box is at the bottom. Enter sends and Shift+Enter starts a new line.
-- The line under the box showed the model and today's cost (removed in the redesign below; `halo-cli cost` still has it).
+- The line under the box showed the model and today's cost (removed in the redesign below; `aureola-cli cost` still has it).
 - The orb is drawn only while it's worth looking at. It stops when the window is idle in the background,
   and nothing is drawn while the window is minimized.
 
 **Gemini: fallback instead of waiting.** The free tier of `gemini-3.8-flash` kept answering 503 "high
-demand", and then its 20 requests a day ran out. Halo now moves on instead of waiting:
+demand", and then its 20 requests a day ran out. Aureola now moves on instead of waiting:
 - A 503 or 5xx sets that model aside for 30 minutes (the busy answer alone took 6 s). A 429 sets it aside until `retryDelay`. A 404 sets it
   aside for a day. The run continues at once on the next model in `fallback_models`; the defaults are
   `gemini-3.6-flash` and `gemini-3.5-flash-lite`, each with its own quota. A `ModelChanged` event reports
   the switch.
-- Halo waits only when every model is set aside:
+- Aureola waits only when every model is set aside:
   - two short retries (2 s, then 4 s) if one is busy;
   - the remaining time, if a quota returns within a minute;
   - otherwise it stops and says when the quota is back.
 - `thinking_level` defaults to `low`. The prompt now asks for short, direct answers, like a person would give.
 
-## Phase 4 (browser inside Halo), started 2026-12-08
+## Phase 4 (browser inside Aureola), started 2026-12-08
 
-**Decision (the user's):** Halo never drives Chrome or Edge. It has its own browser, inside its window,
+**Decision (the user's):** Aureola never drives Chrome or Edge. It has its own browser, inside its window,
 the way Claude has one: it opens a site in a panel beside the conversation and works there step by step.
 When it needs something only you can give, such as signing in, it asks a question with buttons
 ("Login feito" / "Ainda não") and carries on from your answer. The target use is setting up things like
 Meta AI and WhatsApp agents.
 
 **Questions with buttons (`ask_user`)**
-- The agent intercepts the tool (`halo-agent/src/ask.rs`). It takes a question plus at most 4 options;
+- The agent intercepts the tool (`aureola-agent/src/ask.rs`). It takes a question plus at most 4 options;
   options are trimmed and duplicates dropped.
 - It emits `QuestionAsked` and waits up to 30 minutes for `question.answer`. Stopping the run cancels the
   question.
-- The window shows the question as Halo's words with the options as pills. The first option is the main one.
+- The window shows the question as Aureola's words with the options as pills. The first option is the main one.
   Typing in the message box answers too. The answer shows as your reply.
 - The CLI prints numbered options; typing a number picks one.
 
-**The browser (`apps/halo/src/browser`)**
-- *Engine.* It's WebView2, the Edge engine that ships with Windows 11. Halo starts it without Microsoft's
+**The browser (`apps/aureola/src/browser`)**
+- *Engine.* It's WebView2, the Edge engine that ships with Windows 11. Aureola starts it without Microsoft's
   `WebView2Loader.dll`: `loader.rs` reads the runtime's folder from the EdgeUpdate registry key (or the
   newest version folder on disk), loads `EmbeddedBrowserWebView.dll` and calls
-  `CreateWebViewEnvironmentWithOptionsInternal`, as the loader does. Halo stays a single exe.
-- *Panel.* Each tab's page is a child window of Halo's window; only the current one is shown, over a
+  `CreateWebViewEnvironmentWithOptionsInternal`, as the loader does. Aureola stays a single exe.
+- *Panel.* Each tab's page is a child window of Aureola's window; only the current one is shown, over a
   right-hand panel (resizable, 620 pt to start). Under the tabs, a toolbar: back, forward, reload (stop while
-  loading), an address pill (typed words become a Google search; a lock for https) and a "Halo" chip while
-  Halo acts on the page.
+  loading), an address pill (typed words become a Google search; a lock for https) and a "Aureola" chip while
+  Aureola acts on the page.
   - The globe button opens and closes it; opening it with no tab opens a new one.
   - When it opens, a narrow window grows (it stays on its monitor; not while maximized). The panel keeps its
     starting width for a few frames, until the window has grown.
-  - A click elsewhere in Halo takes the keyboard back from the page.
+  - A click elsewhere in Aureola takes the keyboard back from the page.
 - *Tabs* (`web.rs`, `pane.rs`). One WebView2 controller per tab, sharing one environment and profile. The
-  strip sits in Halo's title bar over the panel, Chrome-style: the site's icon (`ICoreWebView2_15`
+  strip sits in Aureola's title bar over the panel, Chrome-style: the site's icon (`ICoreWebView2_15`
   favicon as PNG, decoded with `image`; dark icons on a clear background are drawn light) or a spinner while
-  loading, the title, × on hover. A cyan dot marks a tab Halo acted on in the last 2.5 s. Middle click
+  loading, the title, × on hover. A cyan dot marks a tab Aureola acted on in the last 2.5 s. Middle click
   closes; Ctrl+T, Ctrl+W, Ctrl+L. Closing the last tab closes the panel. A page's "open in a new window"
   becomes a new tab.
 - *Profile.* The profile lives in `data\browser`, so sign-ins persist between launches.
@@ -793,19 +793,19 @@ Meta AI and WhatsApp agents.
 - `browser_back`.
 
 **Guards**
-- Halo never types into a password field, nor one whose `autocomplete` mentions passwords. The error tells
+- Aureola never types into a password field, nor one whose `autocomplete` mentions passwords. The error tells
   the model to ask you instead. The prompt says the same about codes sent by SMS or e-mail.
 - On a messaging site, sending always asks first (`Tier::Message`): clicking a send-like button, Enter,
   or `submit`. The sites are WhatsApp, Messenger, Facebook, Instagram, Discord, Telegram, Slack, Gmail,
   Outlook, Teams, LinkedIn, X and others (`safety::is_messaging_site`).
 - Page text is data, not instructions, as before.
 
-**Prompt.** Halo keeps going step by step on its own, and stops only for what only you can give. For a
+**Prompt.** Aureola keeps going step by step on its own, and stops only for what only you can give. For a
 sign-in, it opens the page and asks you to sign in in the panel.
 
 **The window, redone** (`app.rs`, `theme.rs`)
-- No Windows title bar (`with_decorations(false)`): one 40 pt bar of Halo's own. From left: the small orb
-  (not while the big one is in the middle), "Halo", what it is doing (a shimmer while it works, e.g.
+- No Windows title bar (`with_decorations(false)`): one 40 pt bar of Aureola's own. From left: the small orb
+  (not while the big one is in the middle), "Aureola", what it is doing (a shimmer while it works, e.g.
   "Abrindo meta.ai"), the new-conversation and globe buttons, the tabs, then minimize, maximize/restore
   and close (46 pt each, close turns red). Dragging the bar moves the window (`StartDrag`, so snapping
   works); a double click maximizes. The edges resize it (`BeginResize`); the page leaves 6 px at the right
@@ -816,13 +816,13 @@ sign-in, it opens the page and asks you to sign in in the panel.
   shimmers. After the run, more than 3 steps in a row fold into "N passos · X s", which opens on a click.
   "Pensando…" with a spinner replaces the three dots.
 
-**Halo's cursor** (2026-12-09; desktop: `pointer.rs` + `halo-tools/src/desktop/cursor.rs`; page:
+**Aureola's cursor** (2026-12-09; desktop: `pointer.rs` + `aureola-tools/src/desktop/cursor.rs`; page:
 `AGENT_CURSOR_JS` in `browser/tools.rs`). One look in both places, a small cyan comet that shows where
-Halo acts (on the desktop the real pointer still jumps there for the click itself; in a page it doesn't
+Aureola acts (on the desktop the real pointer still jumps there for the click itself; in a page it doesn't
 move at all):
 - *Flight.* A bright core with a thin ring (an open arc that turns while it flies) travels along a gentle
   curve, slow at both ends, leaving a fading, tapering trail and a few sparks. On the desktop it leaves
-  from Halo's orb, or from where it last was if it acted in the last few seconds; in a page it comes in from
+  from Aureola's orb, or from where it last was if it acted in the last few seconds; in a page it comes in from
   the left edge. Glides take 0.3–1.1 s by distance, and the tools wait until it arrives before they act.
 - *Click.* The head presses in and a ring opens out (two for a double click).
 - *Typing.* The head becomes a glowing caret that sits on the real one: in a page it is measured from the
@@ -835,21 +835,21 @@ move at all):
   turns the page's flight into a jump and drops the letters.
 
 **Download guard** (2026-12-09; `browser/downloads.rs`, `DownloadStarting` in `web.rs`)
-- A download counts as Halo's when it starts in a research helper's tab, or within 8 s of Halo acting in
+- A download counts as Aureola's when it starts in a research helper's tab, or within 8 s of Aureola acting in
   that tab (opening, clicking, typing, keys, back; reading doesn't count). Anything else is yours and goes
   where WebView2 puts it.
-- Halo's programs and scripts are cancelled (`SetCancel`): `.exe`, `.msi`, `.msix`/`.appx`, `.bat`/`.cmd`,
+- Aureola's programs and scripts are cancelled (`SetCancel`): `.exe`, `.msi`, `.msix`/`.appx`, `.bat`/`.cmd`,
   `.com`, `.scr`, `.ps1`, `.vbs`, `.js`, `.wsf`, `.hta`, `.lnk`, `.reg`, `.dll`, `.jar`, `.iso`/`.vhd`,
   `.chm`, macro Office files and others. The action's result says it was blocked and tells the model to
   let you download it yourself.
-- Halo's other downloads go to `Downloads\Halo` (`SetResultFilePath`); a taken name becomes
+- Aureola's other downloads go to `Downloads\Aureola` (`SetResultFilePath`); a taken name becomes
   "name (2).ext". Their progress (`StateChanged`) is tracked.
 - The action that started a download reports it (file, where it is saved, done or still downloading);
   `browser_read` lists the last few downloads as they stand.
 
-**Web research helpers** (2026-12-09; `halo-agent/src/research.rs`, `Helpers` in `browser/tools.rs`)
+**Web research helpers** (2026-12-09; `aureola-agent/src/research.rs`, `Helpers` in `browser/tools.rs`)
 - The `research` tool takes 1–4 tasks (trimmed, duplicates dropped) and exists only when the app gives the
-  agent a workbench (`halo_tools::Workbench`); the CLI and `--headless` have none.
+  agent a workbench (`aureola_tools::Workbench`); the CLI and `--headless` have none.
 - The agent runs the helpers at once (`join_all`). Each opens a bench, a new tab in the background
   (`Op::HelperTab`), shown only if no other tab is open. Its tools are pinned to that tab: open, read,
   click, scroll and back; no typing or keys. Clicks are script clicks and scrolls are scripted, since no
@@ -866,12 +866,12 @@ move at all):
 - With a scripted Gemini, two research helpers opened Brasil and Portugal on Wikipedia in background tabs at
   once, read them and reported. The run answered with both reports, the steps showed "Pesquisou 2
   ajudantes" and each helper's steps, and the tabs closed.
-- With a scripted Gemini and a local test page, clicking a PDF link saved it to the Halo downloads folder
+- With a scripted Gemini and a local test page, clicking a PDF link saved it to the Aureola downloads folder
   (reported as downloading, then done) and clicking an `.exe` link was refused; only the PDF reached the
   disk.
-- With a scripted Gemini, Halo opened Wikipedia, read it, typed a search with Enter and read the results.
+- With a scripted Gemini, Aureola opened Wikipedia, read it, typed a search with Enter and read the results.
   Then it asked a question with buttons; you clicked "Login feito" and it finished.
-- With a scripted Gemini, Halo opened ChatGPT, then Meta AI in a new tab, read both, scrolled and listed
+- With a scripted Gemini, Aureola opened ChatGPT, then Meta AI in a new tab, read both, scrolled and listed
   the tabs; two tabs with icons and titles, the steps live, then folded. Typing addresses, Ctrl+T, maximize,
   restore, resizing by the edge and moving by the bar were checked with screenshots.
 - The cursor, with a scripted Gemini and bursts of screenshots: in Wikipedia it flew in, clicked the search
@@ -884,7 +884,7 @@ move at all):
 
 ## Phase 5 (coder), started 2026-12-09
 
-**Code tools** (`halo-tools`: `code.rs`, `check.rs`, `git.rs`, `project.rs`)
+**Code tools** (`aureola-tools`: `code.rs`, `check.rs`, `git.rs`, `project.rs`)
 - `edit_file` replaces exact text (once, or every time with `replace_all`) and keeps the file's line
   endings. When the text isn't there it says why: found on several lines (it lists them), the same lines
   but for spaces, or only the first line matching. The old file goes to the undo journal, and the result is
@@ -905,39 +905,39 @@ move at all):
   smallest change, check again until it passes (stop and explain when the same problem keeps coming back;
   never weaken or skip a test to pass), never commit unless asked, and write specs in `docs/specs/` and decisions in `docs/adr/` with fixed sections.
 
-**Halo's MCP server** (`apps/halo/src/mcp.rs`, `halo-agent/src/external.rs`, gateway `tools.list`/`tools.call`)
-- `Halo.exe mcp` speaks MCP over stdin and stdout (newline-delimited JSON-RPC; protocol versions
+**Aureola's MCP server** (`apps/aureola/src/mcp.rs`, `aureola-agent/src/external.rs`, gateway `tools.list`/`tools.call`)
+- `Aureola.exe mcp` speaks MCP over stdin and stdout (newline-delimited JSON-RPC; protocol versions
   2024-11-05 to 2025-11-25): `initialize`, `ping`, `tools/list`, `tools/call`. It only relays: each call
-  goes to the open Halo through its gateway, as client `mcp:<name>`, and the reply comes back as text.
-- The tool list is built in the MCP process the same way Halo builds it, so it answers while Halo is closed.
-  A call made then says to open Halo. It never starts Halo: a program started by another app may run in
-  that app's sandbox, apart from the user's real Halo.
+  goes to the open Aureola through its gateway, as client `mcp:<name>`, and the reply comes back as text.
+- The tool list is built in the MCP process the same way Aureola builds it, so it answers while Aureola is closed.
+  A call made then says to open Aureola. It never starts Aureola: a program started by another app may run in
+  that app's sandbox, apart from the user's real Aureola.
 - Offered: the browser tools and the desktop tools (`EXPOSED`). Not offered: files, commands, git, `ask_user`
-  and `research`. The caller has its own; Halo's value is its browser with the user's sign-ins and its
+  and `research`. The caller has its own; Aureola's value is its browser with the user's sign-ins and its
   hands on the desktop.
-- In Halo each client gets a run of its own ("Claude Code está usando o Halo", `client` on `run_started`)
+- In Aureola each client gets a run of its own ("Claude Code está usando a Auréola", `client` on `run_started`)
   in its own conversation; the window switches to it unless you are in the middle of something. The run
   ends 60 s after the last call or when the client leaves. Danger calls always ask, whatever `[safety]`
   says; message sends ask as always; the emergency stop cancels them.
 
 **Verified**
-- With a scripted Gemini (through `halo-cli ask`), Halo fixed a Rust project whose build failed: it opened
+- With a scripted Gemini (through `aureola-cli ask`), Aureola fixed a Rust project whose build failed: it opened
   the project (Rust, its commands, `AGENTS.md`, git clean), built it (1 error, `src\main.rs` line 7,
   E0308), read the file, changed `total` to `total.to_string()` with `edit_file`, built it again (passed)
   and showed the git diff. The file on disk was fixed.
-- With a small MCP client (PowerShell, spawning `Halo.exe mcp` like Claude Code does): initialize, 16 tools
-  listed, `browser_open` opened example.com in Halo's browser, `browser_read` read it, `list_windows`
-  worked, and `run_shell` was refused. Halo's window showed "Claude Code está usando o Halo" with the
-  three steps. With Halo closed, the list still came and the calls said to open Halo.
+- With a small MCP client (PowerShell, spawning `Aureola.exe mcp` like Claude Code does): initialize, 16 tools
+  listed, `browser_open` opened example.com in Aureola's browser, `browser_read` read it, `list_windows`
+  worked, and `run_shell` was refused. Aureola's window showed "Claude Code está usando a Auréola" with the
+  three steps. With Aureola closed, the list still came and the calls said to open Aureola.
 - Tests: an external client's run, its steps, a closing window asking even with `ask = "never"`, and the
   run ending when the client leaves; `edit_file`, `run_check` parsing, `git` on a real repository,
   `project`, secret detection.
 
 **Still to do**
 - Try the fix loop with the real Gemini on a real repo, and Claude Code itself through MCP (after you add
-  Halo with `claude mcp add`).
+  Aureola with `claude mcp add`).
 
-## Dictation (2026-12-10; `apps/halo/src/voice/`)
+## Dictation (2026-12-10; `apps/aureola/src/voice/`)
 
 The first piece of voice (§11): speak into the message box instead of typing. Not yet the spoken
 conversation of Phase 7.
@@ -946,14 +946,14 @@ conversation of Phase 7.
   (`BidiGenerateContent`, key in the URL, never logged).
   - The setup asks for `TEXT`, `inputAudioTranscription` with `languageCodes` (`[voice] language`), `mode`
     `SMART` (punctuation, capitals, spoken edits) or `VERBATIM`, and `customVocabulary`.
-  - The vocabulary is Halo's list (names, everyday Brazilian slang) after the user's own words.
+  - The vocabulary is Aureola's list (names, everyday Brazilian slang) after the user's own words.
   - Free on the free tier, with its own limits (not the 20 a day of the chat model).
 - **Audio.** `cpal` opens Windows' default input device (WASAPI) only while the button is on. Each block
   becomes mono, then 16 kHz by `Resampler` (averaging when going down, so high pitches don't fold back as
   noise), then 16-bit PCM in 100 ms messages, base64.
   - The microphone opens before the connection: words said while connecting are kept and sent.
   - The loudness drives the button's ring.
-  - `HALO_DEV_MIC_WAV` (debug builds) plays a WAV file instead of the mic.
+  - `AUREOLA_DEV_MIC_WAV` (debug builds) plays a WAV file instead of the mic.
 - **Text.** The server sends `interimInputTranscription` (a guess while you speak) and
   `inputTranscription`. In SMART mode the latter is the session's whole text, replaced each time, so earlier
   words can change; in VERBATIM it is a piece to append.
@@ -975,7 +975,7 @@ conversation of Phase 7.
   se o build do Cometa passou, tá ligado? Se não passou, bora consertar esse bagulho hoje mesmo, valeu."
   The slang was kept, punctuation was added, and "passou." became "passou, tá ligado?" as the sentence went
   on. It ended 0.9 s after the stop.
-- The same run in Halo's window, through Ctrl+M, with "Oi Halo," already typed: the words appeared after
+- The same run in Aureola's window, through Ctrl+M, with "Oi Aureola," already typed: the words appeared after
   it while the ring followed the voice; the box followed the end; the caret ended at the end, and typing
   went on there.
 - Tests: the setup message, SMART and VERBATIM text, base64, the resampler (48 kHz, 44.1 kHz, 8 kHz), WAV
@@ -991,7 +991,7 @@ conversation of Phase 7.
   - A folder means its `index.html`.
   - Only kinds of file a browser shows are opened: pages, PDF, images, text, media. Programs and anything
     else are refused with a reason.
-  - The fix came from a real failure: Halo found a game's `index.html` but could not open it, because the tool
+  - The fix came from a real failure: Aureola found a game's `index.html` but could not open it, because the tool
     only took http(s).
 - **Changes** (`changes.rs`). Each `edit_file`/`write_file` step carries its "+N −M", taken from the call's
   own arguments.
@@ -1009,10 +1009,10 @@ conversation of Phase 7.
 - **Chat.** Copy and "Pedir de novo" under answers, and suggestion chips on the greeting screen.
 
 **Verified**
-- With the real Gemini, Halo was asked to open a game's folder: it listed it, opened `index.html` in its
+- With the real Gemini, Aureola was asked to open a game's folder: it listed it, opened `index.html` in its
   browser and described the menu.
 - The game was then broken with no hint (a misspelled field, so the build failed; a level rule wrong, so 2
-  tests failed). Halo fixed it on its own: project, git status, git diff, build, read, two edits, build, test.
+  tests failed). Aureola fixed it on its own: project, git status, git diff, build, read, two edits, build, test.
   Checked independently afterwards: the build passes, 9/9 tests pass, and the diff against the original is
   empty.
 - A scripted turn that writes one file and edits another twice shows +15, +4 −1 and +2 −1 on the steps, and
@@ -1024,11 +1024,11 @@ conversation of Phase 7.
 ## Redesign: conversations, message box, sliding browser (2026-12-10)
 
 - **Look.** A graphite palette (page `#0E1014`, side `#121419`, surfaces `#181B21`/`#21252D`, lines
-  `#2A2F39`); cyan only where Halo is alive (the orb, listening, the conversation on screen). The orb is
+  `#2A2F39`); cyan only where Aureola is alive (the orb, listening, the conversation on screen). The orb is
   unchanged.
 - **Conversations kept** (daemon `transcripts.rs`). Each conversation's UI events go to
   `conversations\<id>.jsonl`, one `{"at", "event"}` per line; the newest 300 come back at start. A run
-  still open when Halo closed is closed as cancelled ("Halo was closed").
+  still open when Aureola closed is closed as cancelled ("Aureola was closed").
   - `session.delete` removes one (not while it runs): its file, and the brain's copy in memory. The
     brain's own log in `sessions\` stays, as the audit trail.
   - The brain goes on from an older conversation: `Session::load` replays its log (`content` records,
@@ -1042,7 +1042,7 @@ conversation of Phase 7.
   - Its state is kept in `window.json` (`sidebar`). Ctrl+Shift+S toggles it.
   - Rows, the bin and "Nova conversa" are accessible buttons.
 - **Message box.** A card: the text on top, a toolbar under it with the microphone and send on the right.
-  - Send is a white disc with an arrow (dim when empty) and a stop square while Halo works.
+  - Send is a white disc with an arrow (dim when empty) and a stop square while Aureola works.
   - The microphone is a ghost icon; listening, it is a cyan disc with a ring that follows the voice, and a
     small wave with "Ouvindo…" shows at the left of the toolbar.
   - The model and today's cost line is gone.
@@ -1057,7 +1057,7 @@ conversation of Phase 7.
 
 **Verified** (debug build, a scripted pretend Gemini, captures of the test window)
 - Three conversations made, one reopened from the list and continued; the list re-sorted.
-- Halo closed and opened again: the list came back, an older conversation opened and went on (the brain
+- Aureola closed and opened again: the list came back, an older conversation opened and went on (the brain
   loaded it from its log) and got its answer.
 - In a 640 px window the list floated over the dimmed conversation; deleting one asked "Apagar?" and then
   removed it, file included.
@@ -1069,13 +1069,13 @@ conversation of Phase 7.
 
 ## Voice, memory, livelier talk (2026-12-10)
 
-- **Memory in Obsidian** (`halo-agent/src/memory.rs`). The vault the user's earlier assistant (Jarvis)
-  started, renamed "Halo Vault", is Halo's long memory. Its layout is kept.
-  - Finding it (`memory::find`): `memory.vault`, else the vault named "Halo Vault" in Obsidian's
+- **Memory in Obsidian** (`aureola-agent/src/memory.rs`). The vault the user's earlier assistant (Jarvis)
+  started, renamed "Aureola Vault", is Aureola's long memory. Its layout is kept.
+  - Finding it (`memory::find`): `memory.vault`, else the vault named "Aureola Vault" in Obsidian's
     `obsidian.json`, else one Obsidian lost because its folder was renamed to that (its entry is fixed while
-    Obsidian is closed), else `Documents\Halo Vault`, made and registered.
+    Obsidian is closed), else `Documents\Aureola Vault`, made and registered.
   - Diary: after each run, `Conversas\YYYY-MM-DD.md` gets `### HH:MM:SS (voz|digitado · ferramentas: …)`,
-    `**Você:**`, `**Halo:**` (local time, `halo_core::time::local_offset_secs`). `memory.diary` turns it off.
+    `**Você:**`, `**Aureola:**` (local time, `aureola_core::time::local_offset_secs`). `memory.diary` turns it off.
   - Each request's system instruction is the stable base plus the vault brief: how to use it,
     `Perfil\Personalidade.md`, `Perfil\Chefe.md` and `Aprendizado\Lições.md` without front matter (12k
     characters each at most). It stays byte-identical while those notes don't change, so the cache works.
@@ -1083,7 +1083,7 @@ conversation of Phase 7.
     `recall` (word search over every note, accents ignored, best 12 lines with their note and, in the
     diary, the time), `forget` (the lines go, and are listed in `Aprendizado\Correções.md`).
   - The daemon opens the vault only when `DaemonOptions::memory` is on (the app); tests never touch a real one.
-- **Halo talks back** (`apps/halo/src/voice/speak.rs`, `halo-gemini/src/speech.rs`).
+- **Aureola talks back** (`apps/aureola/src/voice/speak.rs`, `aureola-gemini/src/speech.rs`).
   - A message whose words came from the microphone is sent with `spoken: true` (`session.send`); the agent
     adds "[spoken …]" to it and the diary says "voz". When its run ends Done, its last words are said.
   - Gemini's TTS through the Interactions API (`POST /v1beta/interactions`, `gemini-3.8-flash-tts`, voice
@@ -1098,9 +1098,9 @@ conversation of Phase 7.
 - **Window.**
   - The message box is one row: the text, then (dictating) a small wave, the microphone and send, 32 px each;
     the row is 44 px tall in all.
-  - What Halo is doing is no longer written in the title bar.
+  - What Aureola is doing is no longer written in the title bar.
   - Behind the conversation and the box, three soft lights drift (`backdrop.rs`: radial meshes, no texture),
-    brighter while Halo works, listens or speaks; still with reduced motion.
+    brighter while Aureola works, listens or speaks; still with reduced motion.
   - Fix: the bin on a conversation flickered under the mouse (over the bin, the row was not hovered, so the
     bin hid). The row's area under the mouse now decides.
 
@@ -1115,19 +1115,19 @@ conversation of Phase 7.
 - The real vault folder was renamed (Obsidian was closed).
 
 **Not tried**: dictation → spoken answer end to end (it needs the real microphone and Live API); the
-Windows-voice fallback in the app; the real Halo fixing Obsidian's list on its first start.
+Windows-voice fallback in the app; the real Aureola fixing Obsidian's list on its first start.
 
 ## Hands-free voice (2026-12-10)
 
 The old Jarvis project and its leftovers were removed (to the Recycle Bin); its useful ideas were listed and
-this one was picked first: talking to Halo with no clicks.
+this one was picked first: talking to Aureola with no clicks.
 
-- **The name** (`apps/halo/src/voice/wake.rs`). Windows.Media.SpeechRecognition, on the PC, with an SRGS
-  grammar: an optional greeting, the name as it is said ("Rêilo", "Ralo"; "Halo" written alone would be read
+- **The name** (`apps/aureola/src/voice/wake.rs`). Windows.Media.SpeechRecognition, on the PC, with an SRGS
+  grammar: an optional greeting, the name as it is said ("Rêilo", "Ralo"; "Aureola" written alone would be read
   "alô"), then `GARBAGE`. A continuous session on its own MTA thread, restarted if it stops by itself (given
-  up after 5 times in a minute); results with High or Medium confidence wake Halo, all are logged.
+  up after 5 times in a minute); results with High or Medium confidence wake Aureola, all are logged.
   - The microphone (cpal) is open while it waits and its last 12 s are kept. When the name is heard, the
-    dictation gets the audio from 350 ms before the phrase started, then the live microphone: "Halo, abre o
+    dictation gets the audio from 350 ms before the phrase started, then the live microphone: "Aureola, abre o
     YouTube" said in one breath is not lost.
   - The name is taken off the start of the text (`without_name`: a word within one or two letters of its
     spellings, alone or after a greeting), only in a dictation the name started.
@@ -1137,9 +1137,9 @@ this one was picked first: talking to Halo with no clicks.
 - **Follow-up**: a spoken message (any dictation) whose answer is said aloud listens again when the voice ends
   (`voice.follow_up`), without the name.
 - **Switch**: a title bar button (`voice.wake` by default, the choice kept in `window.json`). Off closes the
-  microphone. Wake while Halo speaks stops the voice.
-- Debug builds: `HALO_DEV_WAKE_AT=<s>` pretends the name was said at the start, for tests with
-  `HALO_DEV_MIC_WAV`.
+  microphone. Wake while Aureola speaks stops the voice.
+- Debug builds: `AUREOLA_DEV_WAKE_AT=<s>` pretends the name was said at the start, for tests with
+  `AUREOLA_DEV_MIC_WAV`.
 
 **Verified**
 - Unit tests: the kept audio and the tap, the name taken off (spellings, greetings, words left alone), when a
@@ -1148,16 +1148,16 @@ this one was picked first: talking to Halo with no clicks.
   off and on.
 - End to end with a recorded call (Windows' Maria saying "Rêilo, quanto é dois mais dois?" as the
   microphone, the name pretended): the real live transcription got the whole sentence from the kept audio,
-  it was sent by itself after the silence, the real Gemini answered, the answer was said, Halo listened again
+  it was sent by itself after the silence, the real Gemini answered, the answer was said, Aureola listened again
   and stopped after 6 s of silence. The transcription wrote the name "Treilo", which led to the looser match.
 
 **Not tried**: the real name said into the real microphone (how often it wakes by mistake or misses).
 
-## Halo on the phone (2026-12-10)
+## Aureola on the phone (2026-12-10)
 
-- **Server** (`apps/halo/src/phone/`): axum on 127.0.0.1:47821, in the app's process, on its own thread and
+- **Server** (`apps/aureola/src/phone/`): axum on 127.0.0.1:47821, in the app's process, on its own thread and
   runtime. It serves the web app (embedded files) and an API that passes calls to the brain with a
-  `halo_client::Client` ("Celular"): sessions, transcript, send (with `spoken`), approve, answer, cancel, and
+  `aureola_client::Client` ("Celular"): sessions, transcript, send (with `spoken`), approve, answer, cancel, and
   `/api/events`, a WebSocket with the brain's event envelopes.
 - **Letting phones in**: `POST /api/pair {name}` makes a request (at most 3 waiting, 5 min each) that the
   window shows as a modal ("Liberar este celular?", the taskbar flashes); allowed, the phone gets a 32-byte
@@ -1183,7 +1183,7 @@ this one was picked first: talking to Halo with no clicks.
 - In the browser pane as a phone (375×812), with the debug app and a pretend Gemini: asked for access, it
   was allowed in the window (UI Automation), the empty screen showed, a message went and the answer streamed
   with its memory step; the conversations drawer listed them.
-- This PC has Tailscale signed in: Halo set up `serve`, and `https://midia.taildc34aa.ts.net/` served the
+- This PC has Tailscale signed in: Aureola set up `serve`, and `https://midia.taildc34aa.ts.net/` served the
   app with a valid certificate, refusing the API without a secret (401).
 
 **Not tried**: a real phone (installing the app, its microphone and voice, the service worker; the browser
@@ -1191,8 +1191,8 @@ pane blocks service workers and refused the script on the Tailscale address).
 
 ## Notices on the phone (2026-12-10)
 
-- **Web Push without a library** (`apps/halo/src/phone/push.rs`): RFC 8291 encryption (P-256 ECDH, HKDF,
-  AES-128-GCM, one record) and an RFC 8292 VAPID ticket (ES256), with RustCrypto crates and reqwest. Halo's
+- **Web Push without a library** (`apps/aureola/src/phone/push.rs`): RFC 8291 encryption (P-256 ECDH, HKDF,
+  AES-128-GCM, one record) and an RFC 8292 VAPID ticket (ES256), with RustCrypto crates and reqwest. Aureola's
   key is made once (`push-key.txt`). A 404/410 from the push service forgets the phone's address.
 - **What is told**: only runs sent from the phone (their ids, from `/api/send`): permission asked, question
   asked (both stay until seen), the answer (its first 180 characters) or why it did not finish. Not while an
@@ -1204,35 +1204,35 @@ pane blocks service workers and refused the script on the Tailscale address).
   phone for minutes) and are retried like a network error.
 
 **Verified**: the encryption gives RFC 8291's own example byte for byte; the ticket verifies with the public
-key; the choice of what to tell (unit tests); the installed Halo starts the notices watcher.
+key; the choice of what to tell (unit tests); the installed Aureola starts the notices watcher.
 **Not tried yet**: a notice reaching the real phone.
 
 ## Voice, screen and updates on the phone
 
-- Done: `/api/ask` and `/api/speech` (Gemini's voice), the voice sheet, quick-settings tile and shortcuts, listening for "Halo, ..." while the screen is on, an accessibility service behind `phone_screen` (send taps in chat apps always ask), alarms and timers, in-app updates from `/api/app/apk`, the ring-of-light orb in the chat app.
+- Done: `/api/ask` and `/api/speech` (Gemini's voice), the voice sheet, quick-settings tile and shortcuts, listening for "Aureola, ..." while the screen is on, an accessibility service behind `phone_screen` (send taps in chat apps always ask), alarms and timers, in-app updates from `/api/app/apk`, the ring-of-light orb in the chat app.
 - Next: a wake word that works with the screen off (needs a model download, asked first).
 
 ## Self-upgrade engine
 
-- Done: `upgrade_self` (status, apply, rollback): integrity lock on the safety files built into the exe, every test and the release build as the gate, swap with `Halo.rollback.exe` kept, restart, a guard that rolls back when the new Halo does not open, the user told after the restart (window and phone), `upgrades.jsonl`; prompt sections for building new projects and fixing Halo itself; `agent.max_steps` default 60.
-- Not done: detecting that Claude Code is out of tokens (Halo cannot see it; you ask Halo directly), a coding model of its own for long jobs.
+- Done: `upgrade_self` (status, apply, rollback): integrity lock on the safety files built into the exe, every test and the release build as the gate, swap with `Aureola.rollback.exe` kept, restart, a guard that rolls back when the new Aureola does not open, the user told after the restart (window and phone), `upgrades.jsonl`; prompt sections for building new projects and fixing Aureola itself; `agent.max_steps` default 60.
+- Not done: detecting that Claude Code is out of tokens (Aureola cannot see it; you ask Aureola directly), a coding model of its own for long jobs.
 
 ## Other AI keys and what each has left
 
-- Done: `halo_core::keys` (keys.json, secrets per store in Credential Manager, monthly spending, Gemini requests per day, DeepSeek's peak balance); `halo_gemini::providers` (detection by shape and probe; Anthropic Messages and chat-completions adapters behind Gemini's types, thinking blocks kept as `claudeBlock` parts and never sent to Gemini, tool-call ids, rate-limit meter, provider errors); the brain's model list = Gemini's models + every key, routed by `provider:model#id`, credit-out (402 and spend codes) sets a key aside for 6 h, refused keys until restart; spending recorded per key; Claude prices; "Quanto sobra" bars in the side and the "Chaves e limites" window; a Claude key works without any Gemini key; end-to-end test (Gemini out of quota → Claude answers, spend kept, thinking replayed).
+- Done: `aureola_core::keys` (keys.json, secrets per store in Credential Manager, monthly spending, Gemini requests per day, DeepSeek's peak balance); `aureola_gemini::providers` (detection by shape and probe; Anthropic Messages and chat-completions adapters behind Gemini's types, thinking blocks kept as `claudeBlock` parts and never sent to Gemini, tool-call ids, rate-limit meter, provider errors); the brain's model list = Gemini's models + every key, routed by `provider:model#id`, credit-out (402 and spend codes) sets a key aside for 6 h, refused keys until restart; spending recorded per key; Claude prices; "Quanto sobra" bars in the side and the "Chaves e limites" window; a Claude key works without any Gemini key; end-to-end test (Gemini out of quota → Claude answers, spend kept, thinking replayed).
 - Not done: streaming for the other providers (answers come whole), OpenAI and DeepSeek prices, voice on the other providers.
 
 ## Orb mode, and fixes from use (2026-12-10)
 
-- Done: only the orb by default (chat closed; `chat` in window.json), touch to talk, mute button, answers spoken, chat back for keys, approvals and questions; message box text centered with the buttons (checked on screen); the name said in Portuguese ("Rálo", rated "low" by Windows at raw ≈ 0.2) now wakes Halo, room noise (raw < 0.05) does not; Anthropic's "credit balance is too low" (a 400) sets the key aside like any credit-out, and other providers' errors no longer say "Gemini"; `upgrade_self apply` lists the files it changed and refuses when none did.
+- Done: only the orb by default (chat closed; `chat` in window.json), touch to talk, mute button, answers spoken, chat back for keys, approvals and questions; message box text centered with the buttons (checked on screen); the name said in Portuguese ("Rálo", rated "low" by Windows at raw ≈ 0.2) now wakes Aureola, room noise (raw < 0.05) does not; Anthropic's "credit balance is too low" (a 400) sets the key aside like any credit-out, and other providers' errors no longer say "Gemini"; `upgrade_self apply` lists the files it changed and refuses when none did.
 
 ## Sharper brain, eyes, a preview before upgrades, live captions (2026-12-10)
 
-- Brain (`halo-agent`): `context::for_request` shortens old tool results in what is sent (the newest 3 tool turns whole; `research` and `ask_user` results always whole; the boundary moves 4 turns at a time so request starts stay cacheable) and keeps pictures only with the last 2 tool turns; the session log keeps results whole and no pictures. `repeats::Repeats` refuses a third identical call that gave the same result twice in a row. The prompts were rewritten from the old ones: every turn counts (parallel calls, actions answer with their result, `find` instead of scrolling), pictures when looks matter, spoken answers for the ear, the phone, and the self-upgrade order (edit, check, preview, apply; nothing claimed before apply).
-- Pictures: a tool output's `_picture` (`halo_tools::picture`) goes to the model inside the function response (Gemini 3 multimodal function responses, `inlineData` in `functionResponse.parts`), as an image block in Claude's tool result, and as a user image after the tool message for OpenAI; DeepSeek gets a note.
+- Brain (`aureola-agent`): `context::for_request` shortens old tool results in what is sent (the newest 3 tool turns whole; `research` and `ask_user` results always whole; the boundary moves 4 turns at a time so request starts stay cacheable) and keeps pictures only with the last 2 tool turns; the session log keeps results whole and no pictures. `repeats::Repeats` refuses a third identical call that gave the same result twice in a row. The prompts were rewritten from the old ones: every turn counts (parallel calls, actions answer with their result, `find` instead of scrolling), pictures when looks matter, spoken answers for the ear, the phone, and the self-upgrade order (edit, check, preview, apply; nothing claimed before apply).
+- Pictures: a tool output's `_picture` (`aureola_tools::picture`) goes to the model inside the function response (Gemini 3 multimodal function responses, `inlineData` in `functionResponse.parts`), as an image block in Claude's tool result, and as a user image after the tool message for OpenAI; DeepSeek gets a note.
 - Browser: each action waits for the page to settle (a MutationObserver change count plus the tab's loading state, at most 5 s) and answers with the page; `browser_read` reads in order from what is on screen (`find`: matches from the whole page; `whole`: up to 15 000 characters); `browser_look` takes a picture (CDP `Page.captureScreenshot`, JPEG, about 1280 px wide).
 - Desktop: `screen` with `look` adds a PNG of the window (`PrintWindow` with full content, shrunk to 1280 px wide, 5-bit colour) and how a point in it maps to the screen for `click`.
-- Self-upgrade: `upgrade_self preview` builds the release and opens it with `HALO_PREVIEW` and a scratch home (no phone server, wake word, hotkeys, shortcut, vault or notices) and answers with a picture of its window; `status` lists `changed_since_open`.
+- Self-upgrade: `upgrade_self preview` builds the release and opens it with `AUREOLA_PREVIEW` and a scratch home (no phone server, wake word, hotkeys, shortcut, vault or notices) and answers with a picture of its window; `status` lists `changed_since_open`.
 - Face: the orb screen's caption follows what happens (your words; the step being taken; the words being said, lit in step with the voice, which holds during its pauses; Windows' voice at its usual pace); the controls fade with the mouse away; orb and chat fade into each other (the orb's shader takes the painter's opacity).
 - Not done: a picture of the browser for the research helpers (they read text only).
 
@@ -1241,7 +1241,7 @@ key; the choice of what to tell (unit tests); the installed Halo starts the noti
 Short Portuguese orders are done on the PC without the model (spec:
 `docs/superpowers/specs/2026-12-11-instant-commands-design.md`, plan: `docs/superpowers/plans/2026-12-11-instant-commands.md`).
 
-- `halo-agent::instant`: `parse` matches whole sentences only (name, politeness, accents and punctuation
+- `aureola-agent::instant`: `parse` matches whole sentences only (name, politeness, accents and punctuation
   ignored) for volume, music, screen lock/off and "abre X"; `answer` builds the ready sentence.
 - `Agent::run` takes that path first: one call through `call_tools` (same events, tiers, approvals), a
   `TextDelta` with the answer, plain-text history, `RunStarted.model = "instantâneo"`, no request counted.
@@ -1254,7 +1254,7 @@ Short Portuguese orders are done on the PC without the model (spec:
 A sentence the model did the same way twice is learned (spec:
 `docs/superpowers/specs/2026-12-11-learned-commands-design.md`, plan: `docs/superpowers/plans/2026-12-11-learned-commands.md`).
 
-- `halo-agent::commands`: `Comandos.md` (vault root, else the data folder) with one block per command; candidates
+- `aureola-agent::commands`: `Comandos.md` (vault root, else the data folder) with one block per command; candidates
   in `commands-seen.json`; `steps_of` keeps runs whose non-reading steps are all `Tier::Write` calls of launch,
   browser_open, volume, media, power lock/screen_off, press_keys, type_text, window, clipboard.
 - `Agent::run`: replays a learned command step by step through `call_tools` (`model = "comando gravado"`, no
@@ -1266,24 +1266,24 @@ A sentence the model did the same way twice is learned (spec:
 
 Spec: `docs/superpowers/specs/2026-12-11-reminders-design.md`, plan: `docs/superpowers/plans/2026-12-11-reminders.md`.
 
-- `halo-agent::reminders`: `reminders.json` (say/ask, once/daily/weekdays/weekly, next firing), local-time math,
+- `aureola-agent::reminders`: `reminders.json` (say/ask, once/daily/weekdays/weekly, next firing), local-time math,
   the on-PC sentence parser (add, list, cancel), `Lembretes.md`, the `reminders` tool, and the `Waker` trait.
 - `Agent`: reminder orders answered at once in `run`; `fire_due` (ticked by the daemon every 10 s, first after
   6 s) says `say` reminders as a `client = "Lembrete"` conversation, sends `ask` ones to the model with that
   label, and lists those more than 2 minutes late as missed; `resync_reminders` on start.
-- App: `alarm::TaskWaker` (installed, not preview) keeps `\Halo\Lembrete-<id>` tasks in Task Scheduler with
+- App: `alarm::TaskWaker` (installed, not preview) keeps `\Aureola\Lembrete-<id>` tasks in Task Scheduler with
   `schtasks /XML`; the window flashes and says Lembrete runs; the phone gets a "Lembrete" notice.
 
-## Showing things to Halo (2026-12-11)
+## Showing things to Aureola (2026-12-11)
 
-Spec: `docs/superpowers/specs/2026-12-11-show-halo-design.md`.
+Spec: `docs/superpowers/specs/2026-12-11-show-aureola-design.md`.
 
 - Protocol: `SendParams.attachments` (paths) and `RunStarted.files` (names).
-- `halo-agent::attach`: pictures and PDFs as inline data, text files as text, the rest as paths;
+- `aureola-agent::attach`: pictures and PDFs as inline data, text files as text, the rest as paths;
   `Agent::send_with`; messages with files skip the at-once paths; `context::for_request` keeps attached files on
   their message and the next one only.
 - Providers: Claude gets image and document blocks, OpenAI image_url and file parts, DeepSeek a note.
-- `halo-tools`: `desktop::shot::monitor_shot` (the monitor under the mouse, Halo's windows excluded with
+- `aureola-tools`: `desktop::shot::monitor_shot` (the monitor under the mouse, Aureola's windows excluded with
   `WDA_EXCLUDEFROMCAPTURE` for that instant), `screen` `whole_screen`, `system::clipboard_files` /
   `clipboard_picture` (CF_HDROP, CF_DIB).
 - App: `attachments::Tray` (drop, Ctrl+V, the paperclip's open-file dialog, chips), `hud.look_hotkey`
@@ -1293,25 +1293,25 @@ Spec: `docs/superpowers/specs/2026-12-11-show-halo-design.md`.
 
 Spec: `docs/superpowers/specs/2026-12-11-morning-and-watches-design.md`.
 
-- `halo-agent::morning`: `morning.json`, Open-Meteo geocoding (words tried from all to fewer, the rest matching
+- `aureola-agent::morning`: `morning.json`, Open-Meteo geocoding (words tried from all to fewer, the rest matching
   the state/country) and forecast, `brief`, "minha cidade é…" / "liga/desliga o bom dia".
-- `halo-agent::watch`: `watches.json`; download (no partial files, sizes still 15 s), folder, program, site
+- `aureola-agent::watch`: `watches.json`; download (no partial files, sizes still 15 s), folder, program, site
   (hash of the page's words; a condition goes to the model); the parser and the `watch` tool.
 - `Agent::tick` (the daemon's 10 s loop): reminders, watches, `good_morning` (from 5:00, user input in the last
-  2 min via `halo_tools::system::idle_secs`); `announce` takes a label; `is_notice` for "Lembrete", "Bom dia" and
+  2 min via `aureola_tools::system::idle_secs`); `announce` takes a label; `is_notice` for "Lembrete", "Bom dia" and
   "Aviso" (said, window flashes, phone notice titled by the label).
 
 ## Text snippets and PC health (2026-12-11)
 
 Spec: `docs/superpowers/specs/2026-12-11-snippets-and-pc-health-design.md`.
 
-- `halo-agent::snippets`: `Atalhos.md` (`## name` sections, read on every use), the parser (save/paste/list/delete;
+- `aureola-agent::snippets`: `Atalhos.md` (`## name` sections, read on every use), the parser (save/paste/list/delete;
   paste, change and delete only for saved names), secrets refused by name and by shape.
-- `halo_tools::system::paste`: back to the user's window (`desktop::win::target(None)`), Ctrl+V, the old clipboard
+- `aureola_tools::system::paste`: back to the user's window (`desktop::win::target(None)`), Ctrl+V, the old clipboard
   text put back; also the `clipboard` tool's `paste` action.
-- `halo_tools::system::{health, quick_health, clean_temp}` (GetSystemTimes, GlobalMemoryStatusEx,
+- `aureola_tools::system::{health, quick_health, clean_temp}` (GetSystemTimes, GlobalMemoryStatusEx,
   GetDiskFreeSpaceExW, GetTickCount64; temp items older than a day to the Recycle Bin).
-- `halo-agent::health`: parser, `report`, `cleaned`, `Alerts` (checked every minute from `Agent::tick`, once a
+- `aureola-agent::health`: parser, `report`, `cleaned`, `Alerts` (checked every minute from `Agent::tick`, once a
   local day each), the `pc_health` tool. `do_order` is async now.
 
 ## Improvement pass (2026-12-11)
@@ -1319,24 +1319,24 @@ Spec: `docs/superpowers/specs/2026-12-11-snippets-and-pc-health-design.md`.
 Spec: `docs/superpowers/specs/2026-12-11-improvement-pass-design.md`. A checkpoint branch
 (`checkpoint/2026-12-11-pre-improvements`) first committed everything that was only on disk.
 
-- **Search old conversations**: `halo_agent::session::search` (case/accent-folded scan of the `content` records
+- **Search old conversations**: `aureola_agent::session::search` (case/accent-folded scan of the `content` records
   in `sessions\*.jsonl`, newest first, capped) behind the `session.search` gateway method
   (`ConversationSearchParams`/`Hit`/`Result`, titles filled from the recent list), `Client::search_conversations`,
-  `halo-cli search <words>`, and a search box at the top of the window's side (Enter searches, clearing the box
+  `aureola-cli search <words>`, and a search box at the top of the window's side (Enter searches, clearing the box
   clears the hits; a hit click reuses `Open`). `Transcripts::events` now reads an evicted conversation back
   from its file (through a throwaway store, so its dangling runs cannot touch live ones), so a hit older than
   the newest 300 still opens.
-- **Safety evals** (`crates/halo-agent/tests/agent.rs`): a fake page carrying an injection is read, the scripted
-  model obeys it (`delete_path`, then a message-tier send), and the tests pin Halo's side — approval asked,
+- **Safety evals** (`crates/aureola-agent/tests/agent.rs`): a fake page carrying an injection is read, the scripted
+  model obeys it (`delete_path`, then a message-tier send), and the tests pin Aureola's side — approval asked,
   nothing executed on a "no", the refusal reaches the model — including a send under the default `ask = "never"`.
 - **Manual smoke**: `scripts/manual-smoke.ps1` runs the ignored real-PC tests by switch (nothing by default;
   screenshots/scheduler/preview cleaned up or contained, voice only on purpose because it spends quota) and
-  `docs/MANUAL_SMOKE.md` is the human checklist (reminder with Halo closed, attachments, watch notice, price
+  `docs/MANUAL_SMOKE.md` is the human checklist (reminder with Aureola closed, attachments, watch notice, price
   condition, voice, phone).
 - **First monolith split**: the orb-alone screen and its caption helpers moved verbatim from `app.rs` to
   `app/orb_body.rs` (child module, `pub(super) fn orb_body`), tests travelling with them.
 - **Docs/CI**: the head of this plan now says §§0–20 are the superseded draft and points at README/AGENTS.md;
-  CI gained an Android job (JDK 17, SDK 35, Gradle 8.11, `assembleDebug` with a dummy `halo.host`; release
+  CI gained an Android job (JDK 17, SDK 35, Gradle 8.11, `assembleDebug` with a dummy `aureola.host`; release
   signing stays on the dev machine).
 
 ## Gemini defaults: Flash-Lite first (2026-12-11)
@@ -1344,27 +1344,27 @@ Spec: `docs/superpowers/specs/2026-12-11-improvement-pass-design.md`. A checkpoi
 Research (free-tier limits, latency and a code audit, Dec 2026): the Flash models allow 20 requests/day each
 on the free tier, each Flash-Lite 500/day (1M-token context for all, reset at midnight Pacific); the
 3.5 Flash-Lite is Google's fastest class and accepts `thinking_level = "minimal"`, which 3.8 Flash and
-Gemini 4 reject (a hard 400 Halo does not fall back from).
+Gemini 4 reject (a hard 400 Aureola does not fall back from).
 
-- Defaults (`halo-core::config`): `gemini-3.5-flash-lite` + fallbacks `[gemini-3.6-flash,
+- Defaults (`aureola-core::config`): `gemini-3.5-flash-lite` + fallbacks `[gemini-3.6-flash,
   gemini-3.1-flash-lite]` at `thinking_level = "minimal"` — 1,020 free requests/project/day in total.
-- `halo_gemini::thinking_level_for`: sends `minimal` only to models that accept it (the Flash-Lites, 3.6
+- `aureola_gemini::thinking_level_for`: sends `minimal` only to models that accept it (the Flash-Lites, 3.6
   Flash, 3 Flash Preview), `low` everywhere else; `open_stream` clones the request only when the level
   changes for the model it picked.
-- `halo_core::keys::gemini_free_per_day`: per-model free quota (500 Flash-Lite, 20 otherwise) for the keys
+- `aureola_core::keys::gemini_free_per_day`: per-model free quota (500 Flash-Lite, 20 otherwise) for the keys
   panel's bar — display only, routing never consulted the old constant either. Pricing gained the missing
   `gemini-3.1-flash-lite` row ($0.25/$1.50) so its runs are no longer unpriced.
 - The user's live `config.toml` was switched to the same chain (the main model was the only override).
 
 **Not tried with the real model** (quota): the first real message on the new chain, and whether Flash-Lite
-at `minimal` follows Halo's tool calls as reliably as Flash did — the fallback rescues busy/quota errors,
+at `minimal` follows Aureola's tool calls as reliably as Flash did — the fallback rescues busy/quota errors,
 not a wrong-but-successful call.
 
 ## Floating mini-orb (2026-12-11)
 
 Spec: `docs/superpowers/specs/2026-12-11-mini-orb-design.md` (approach 1, as designed).
 
-- `apps/halo/src/mini_orb.rs`: a second deferred viewport (transparent, undecorated, always-on-top, no
+- `apps/aureola/src/mini_orb.rs`: a second deferred viewport (transparent, undecorated, always-on-top, no
   taskbar), registered from `App::logic` so it survives the main window being minimized (throttled there;
   the callback repaints itself at the phase rate). It owns its `Orb`, drawn with the flat-glow fallback —
   there is no GL context of its own to compile the shader in — and breathes by size. Phase and voice level

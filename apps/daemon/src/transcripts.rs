@@ -1,16 +1,16 @@
 //! Conversations as the events that drew them, so a window that opens later can redraw any of
-//! them exactly as a live client saw it: the list of chats on the left of Halo's window.
+//! them exactly as a live client saw it: the list of chats on the left of Aureola's window.
 //!
 //! Each conversation is also written to `conversations\<id>.jsonl` (one `{"at", "event"}` per
-//! line) and read back when Halo starts, so the list survives restarts.
+//! line) and read back when Aureola starts, so the list survives restarts.
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use halo_protocol::methods::SessionInfo;
-use halo_protocol::{Event, RunOutcome, TokenUsage};
+use aureola_protocol::methods::SessionInfo;
+use aureola_protocol::{Event, RunOutcome, TokenUsage};
 use serde_json::json;
 
 /// Conversations kept; the least recently used ones go first (from memory, not from disk).
@@ -63,7 +63,7 @@ impl Transcripts {
                 self.record(at_ms, &event);
             }
         }
-        // A run that was going when Halo closed: it ended there.
+        // A run that was going when Aureola closed: it ended there.
         let open: Vec<(String, String)> = self.run_session.drain().collect();
         for (run_id, session_id) in open {
             let at_ms = self.sessions.get(&session_id).map_or(0, |c| c.info.updated_ms);
@@ -71,7 +71,7 @@ impl Transcripts {
                 run_id,
                 session_id,
                 outcome: RunOutcome::Cancelled,
-                message: Some("Halo was closed".into()),
+                message: Some("Aureola was closed".into()),
                 steps: 0,
                 usage: TokenUsage::default(),
                 cost_usd: None,
@@ -313,7 +313,7 @@ mod tests {
         t.record(1, &started("r1", "s-1", "oi"));
         t.record(2, &delta("r1", "olá"));
         t.record(3, &finished("r1", "s-1"));
-        // Halo closes while answering in another conversation.
+        // Aureola closes while answering in another conversation.
         t.record(4, &started("r2", "s-2", "abre o site"));
         t.record(5, &delta("r2", "Abrindo"));
         drop(t);

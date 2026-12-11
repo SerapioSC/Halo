@@ -1,7 +1,7 @@
-# Draws Halo's icon (a thin ring of light on a dark tile) and writes
-#   apps\halo\icons\icon.png             (512x512, rounded tile: the window, the tray, the phone app)
-#   apps\halo\icons\icon.ico             (16 to 256; PNG-compressed entries)
-#   apps\halo\icons\icon-maskable.png    (512x512, full tile, ring inside the safe zone: phone launchers)
+# Draws Aureola's icon (a thin ring of light on a dark tile) and writes
+#   apps\aureola\icons\icon.png             (512x512, rounded tile: the window, the tray, the phone app)
+#   apps\aureola\icons\icon.ico             (16 to 256; PNG-compressed entries)
+#   apps\aureola\icons\icon-maskable.png    (512x512, full tile, ring inside the safe zone: phone launchers)
 #   apps\android\app\src\main\res\mipmap-*\ic_launcher_{foreground,background}.png  (Android adaptive icon)
 # Run it again only if the design changes; the results are committed.
 #
@@ -9,7 +9,7 @@
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$out = Join-Path $root 'apps\halo\icons'
+$out = Join-Path $root 'apps\aureola\icons'
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
@@ -19,7 +19,7 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
 
-public static class HaloIcon {
+public static class AureolaIcon {
     static double Clamp(double x) { return x < 0 ? 0 : (x > 1 ? 1 : x); }
     static double Mix(double a, double b, double t) { return a + (b - a) * t; }
 
@@ -111,10 +111,10 @@ public static class HaloIcon {
 }
 '@
 
-[IO.File]::WriteAllBytes((Join-Path $out 'icon.png'), [HaloIcon]::Png(512, 1, $true, 1.0))
-[IO.File]::WriteAllBytes((Join-Path $out 'icon.ico'), [HaloIcon]::Ico(@(16, 24, 32, 48, 64, 128, 256)))
+[IO.File]::WriteAllBytes((Join-Path $out 'icon.png'), [AureolaIcon]::Png(512, 1, $true, 1.0))
+[IO.File]::WriteAllBytes((Join-Path $out 'icon.ico'), [AureolaIcon]::Ico(@(16, 24, 32, 48, 64, 128, 256)))
 # Launchers cut the tile to their own shape; the ring stays inside the middle 80 %.
-[IO.File]::WriteAllBytes((Join-Path $out 'icon-maskable.png'), [HaloIcon]::Png(512, 2, $true, 0.8))
+[IO.File]::WriteAllBytes((Join-Path $out 'icon-maskable.png'), [AureolaIcon]::Png(512, 2, $true, 0.8))
 
 # Android adaptive icon: 108 dp layers, the ring inside the 66 dp safe circle.
 $res = Join-Path $root 'apps\android\app\src\main\res'
@@ -123,11 +123,11 @@ foreach ($name in $densities.Keys) {
     $dir = Join-Path $res "mipmap-$name"
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $size = $densities[$name]
-    [IO.File]::WriteAllBytes((Join-Path $dir 'ic_launcher_foreground.png'), [HaloIcon]::Png($size, 0, $true, 0.62))
-    [IO.File]::WriteAllBytes((Join-Path $dir 'ic_launcher_background.png'), [HaloIcon]::Png($size, 2, $false, 0.62))
+    [IO.File]::WriteAllBytes((Join-Path $dir 'ic_launcher_foreground.png'), [AureolaIcon]::Png($size, 0, $true, 0.62))
+    [IO.File]::WriteAllBytes((Join-Path $dir 'ic_launcher_background.png'), [AureolaIcon]::Png($size, 2, $false, 0.62))
 }
 # The splash: the ring alone, on the app's night color.
 $splash = Join-Path $res 'drawable-nodpi'
 New-Item -ItemType Directory -Force -Path $splash | Out-Null
-[IO.File]::WriteAllBytes((Join-Path $splash 'splash.png'), [HaloIcon]::Png(432, 0, $true, 0.9))
+[IO.File]::WriteAllBytes((Join-Path $splash 'splash.png'), [AureolaIcon]::Png(432, 0, $true, 0.9))
 Get-ChildItem $out -Filter 'icon*' | Select-Object Name, Length

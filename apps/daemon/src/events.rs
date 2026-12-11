@@ -5,8 +5,8 @@
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use halo_protocol::methods::{SessionInfo, Transcript};
-use halo_protocol::{Event, EventEnvelope};
+use aureola_protocol::methods::{SessionInfo, Transcript};
+use aureola_protocol::{Event, EventEnvelope};
 use tokio::sync::broadcast;
 
 use crate::transcripts::Transcripts;

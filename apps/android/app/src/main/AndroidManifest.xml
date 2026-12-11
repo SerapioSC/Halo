@@ -9,7 +9,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <!-- What Halo may do on the phone, each allowed by the user in "Controle do celular". -->
+    <!-- What Aureola may do on the phone, each allowed by the user in "Controle do celular". -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
@@ -17,7 +17,7 @@
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
-    <!-- Talking to Halo, and "Halo, …" from anywhere. -->
+    <!-- Talking to Aureola, and "Aureola, …" from anywhere. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- "Atualizar" in the menu installs the newer app from the PC. -->
@@ -45,7 +45,7 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
-        <!-- The apps Halo can open. -->
+        <!-- The apps Aureola can open. -->
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -56,7 +56,7 @@
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:label="Halo"
+        android:label="Aureola"
         android:requestLegacyExternalStorage="true"
         android:theme="@android:style/Theme.Translucent.NoTitleBar">
 
@@ -74,13 +74,13 @@
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- Talking to Halo: a sheet over whatever is on screen. -->
+        <!-- Talking to Aureola: a sheet over whatever is on screen. -->
         <activity
             android:name=".VoiceActivity"
             android:exported="true"
             android:excludeFromRecents="true"
             android:launchMode="singleTop"
-            android:taskAffinity="dev.halo.app.voice"
+            android:taskAffinity="dev.aureola.app.voice"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
@@ -88,7 +88,7 @@
             </intent-filter>
         </activity>
 
-        <!-- "Atualizar" in the chat's menu opens it with halo://update. -->
+        <!-- "Atualizar" in the chat's menu opens it with aureola://update. -->
         <activity
             android:name=".UpdateActivity"
             android:exported="true"
@@ -98,7 +98,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="halo" android:host="update" />
+                <data android:scheme="aureola" android:host="update" />
             </intent-filter>
         </activity>
 
@@ -110,7 +110,7 @@
             android:foregroundServiceType="microphone" />
 
         <service
-            android:name=".HaloTile"
+            android:name=".AureolaTile"
             android:exported="true"
             android:icon="@drawable/ic_notification"
             android:label="@string/talk"
@@ -120,7 +120,7 @@
             </intent-filter>
         </service>
 
-        <!-- "Controle do celular"; the chat's menu opens it with halo://setup. -->
+        <!-- "Controle do celular"; the chat's menu opens it with aureola://setup. -->
         <activity
             android:name=".SetupActivity"
             android:exported="true"
@@ -130,7 +130,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="halo" android:host="setup" />
+                <data android:scheme="aureola" android:host="setup" />
             </intent-filter>
         </activity>
 
@@ -140,13 +140,13 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Keeps the connection to the user's own PC, so Halo can act on the phone when asked" />
+                android:value="Keeps the connection to the user's own PC, so Aureola can act on the phone when asked" />
         </service>
 
         <service
             android:name=".NoticeListener"
             android:exported="true"
-            android:label="Halo"
+            android:label="Aureola"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
@@ -154,9 +154,9 @@
         </service>
 
         <service
-            android:name=".HaloAccess"
+            android:name=".AureolaAccess"
             android:exported="true"
-            android:label="Halo"
+            android:label="Aureola"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
@@ -184,7 +184,7 @@
         <activity
             android:name="com.google.androidbrowserhelper.trusted.LauncherActivity"
             android:exported="true"
-            android:label="Halo"
+            android:label="Aureola"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <meta-data android:name="android.support.customtabs.trusted.DEFAULT_URL" android:value="@string/launch_url" />
             <meta-data android:name="android.support.customtabs.trusted.STATUS_BAR_COLOR" android:resource="@color/night" />
@@ -192,10 +192,10 @@
             <meta-data android:name="android.support.customtabs.trusted.SPLASH_IMAGE_DRAWABLE" android:resource="@drawable/splash" />
             <meta-data android:name="android.support.customtabs.trusted.SPLASH_SCREEN_BACKGROUND_COLOR" android:resource="@color/night" />
             <meta-data android:name="android.support.customtabs.trusted.SPLASH_SCREEN_FADE_OUT_DURATION" android:value="300" />
-            <meta-data android:name="android.support.customtabs.trusted.FILE_PROVIDER_AUTHORITY" android:value="dev.halo.app.fileprovider" />
+            <meta-data android:name="android.support.customtabs.trusted.FILE_PROVIDER_AUTHORITY" android:value="dev.aureola.app.fileprovider" />
             <meta-data android:name="android.support.customtabs.trusted.SCREEN_ORIENTATION" android:value="portrait" />
 
-            <!-- Halo's own links (a notice tapped) open here. -->
+            <!-- Aureola's own links (a notice tapped) open here. -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -208,7 +208,7 @@
             android:name="com.google.androidbrowserhelper.trusted.NotificationPermissionRequestActivity"
             android:exported="false" />
 
-        <!-- Lets Chrome show the app's notices as Halo's own. -->
+        <!-- Lets Chrome show the app's notices as Aureola's own. -->
         <service
             android:name="com.google.androidbrowserhelper.trusted.DelegationService"
             android:enabled="true"
@@ -222,7 +222,7 @@
 
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="dev.halo.app.fileprovider"
+            android:authorities="dev.aureola.app.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/filepaths" />

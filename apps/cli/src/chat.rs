@@ -1,12 +1,12 @@
-//! `halo chat` and `halo ask`: talk to the agent in the terminal.
+//! `aureola chat` and `aureola ask`: talk to the agent in the terminal.
 
 use std::io::Write;
 
 use anyhow::bail;
-use halo_client::{Client, ClientError};
-use halo_protocol::methods::{ConversationSearchResult, CostSummary};
-use halo_protocol::rpc::codes;
-use halo_protocol::{Event, EventEnvelope, RunOutcome, TokenUsage};
+use aureola_client::{Client, ClientError};
+use aureola_protocol::methods::{ConversationSearchResult, CostSummary};
+use aureola_protocol::rpc::codes;
+use aureola_protocol::{Event, EventEnvelope, RunOutcome, TokenUsage};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::console::{is_yes, read_line};
@@ -16,9 +16,9 @@ type Events = UnboundedReceiver<EventEnvelope>;
 /// The interactive loop. Returns when the user leaves (`/exit`, end of input, Ctrl+C at the prompt).
 pub async fn chat(client: &Client, events: &mut Events) -> anyhow::Result<()> {
     let cost = client.cost_summary().await?;
-    println!("Halo · {} · today ≈US${:.4}", cost.model, cost.today_usd);
+    println!("Aureola · {} · today ≈US${:.4}", cost.model, cost.today_usd);
     println!("Type a message. /new starts a new conversation, /cost shows spending, /exit leaves.");
-    println!("Ctrl+C stops Halo while it works.");
+    println!("Ctrl+C stops Aureola while it works.");
 
     let mut session: Option<String> = None;
     loop {
@@ -220,14 +220,14 @@ pub fn print_cost(cost: &CostSummary) {
     println!("These are paid-tier estimates; on Gemini's free tier the requests cost nothing.");
 }
 
-/// The hits of `halo-cli search`, newest first: when, whose message, and the text around the match.
+/// The hits of `aureola-cli search`, newest first: when, whose message, and the text around the match.
 pub fn print_search_hits(result: &ConversationSearchResult) {
     if result.hits.is_empty() {
         println!("No conversation mentions that.");
         return;
     }
     for hit in &result.hits {
-        let who = if hit.role == "user" { "you" } else { "Halo" };
+        let who = if hit.role == "user" { "you" } else { "Aureola" };
         let title = hit.title.as_deref().unwrap_or(&hit.session_id);
         let day = if hit.at.len() >= 10 { &hit.at[..10] } else { &hit.at };
         if day.is_empty() {

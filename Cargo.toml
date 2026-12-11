@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/daemon", "apps/cli", "apps/halo"]
+members = ["crates/*", "apps/daemon", "apps/cli", "apps/aureola"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,13 +10,13 @@ publish = false
 
 [workspace.dependencies]
 # internal
-halo-core = { path = "crates/halo-core" }
-halo-protocol = { path = "crates/halo-protocol" }
-halo-client = { path = "crates/halo-client" }
-halo-gemini = { path = "crates/halo-gemini" }
-halo-tools = { path = "crates/halo-tools" }
-halo-agent = { path = "crates/halo-agent" }
-halo-build = { path = "crates/halo-build" }
+aureola-core = { path = "crates/aureola-core" }
+aureola-protocol = { path = "crates/aureola-protocol" }
+aureola-client = { path = "crates/aureola-client" }
+aureola-gemini = { path = "crates/aureola-gemini" }
+aureola-tools = { path = "crates/aureola-tools" }
+aureola-agent = { path = "crates/aureola-agent" }
+aureola-build = { path = "crates/aureola-build" }
 
 # external
 anyhow = "1.0.105"

@@ -3,7 +3,7 @@
 ## Why
 
 The user repeats the same orders ("abre o lol", "modo trabalho"). Each one costs a Gemini request and some
-thinking. Halo should learn them: once a sentence has been done the same way twice, it is written down in one
+thinking. Aureola should learn them: once a sentence has been done the same way twice, it is written down in one
 note of the vault and done straight away from then on, without the model.
 
 ## Goals, non-goals, anti-goals
@@ -26,7 +26,7 @@ note of the vault and done straight away from then on, without the model.
   `browser_open`, `volume`, `media`, `power` (lock, screen_off), `press_keys`, `type_text`, `window`,
   `clipboard`, and every step succeeded; at least one step; no `ask_user` or `research`.
 - First time: kept as a candidate in `data_dir/commands-seen.json`. Second time with the same steps: written to
-  `Comandos.md` (vault root; Halo's data folder without a vault), one block per command: `## <sentence>`, a line
+  `Comandos.md` (vault root; Aureola's data folder without a vault), one block per command: `## <sentence>`, a line
   `- <tool> <json args>` per step, `> <answer>` (the model's answer, one line). The heading is matched after the
   same normalizing as instant commands.
 - Replay: steps one at a time through `call_tools` (same events, tiers, approvals); `RunStarted.model =
