@@ -1338,3 +1338,24 @@ Spec: `docs/superpowers/specs/2026-12-11-improvement-pass-design.md`. A checkpoi
 - **Docs/CI**: the head of this plan now says §§0–20 are the superseded draft and points at README/AGENTS.md;
   CI gained an Android job (JDK 17, SDK 35, Gradle 8.11, `assembleDebug` with a dummy `halo.host`; release
   signing stays on the dev machine).
+
+## Gemini defaults: Flash-Lite first (2026-12-11)
+
+Research (free-tier limits, latency and a code audit, Dec 2026): the Flash models allow 20 requests/day each
+on the free tier, each Flash-Lite 500/day (1M-token context for all, reset at midnight Pacific); the
+3.5 Flash-Lite is Google's fastest class and accepts `thinking_level = "minimal"`, which 3.8 Flash and
+Gemini 4 reject (a hard 400 Halo does not fall back from).
+
+- Defaults (`halo-core::config`): `gemini-3.5-flash-lite` + fallbacks `[gemini-3.6-flash,
+  gemini-3.1-flash-lite]` at `thinking_level = "minimal"` — 1,020 free requests/project/day in total.
+- `halo_gemini::thinking_level_for`: sends `minimal` only to models that accept it (the Flash-Lites, 3.6
+  Flash, 3 Flash Preview), `low` everywhere else; `open_stream` clones the request only when the level
+  changes for the model it picked.
+- `halo_core::keys::gemini_free_per_day`: per-model free quota (500 Flash-Lite, 20 otherwise) for the keys
+  panel's bar — display only, routing never consulted the old constant either. Pricing gained the missing
+  `gemini-3.1-flash-lite` row ($0.25/$1.50) so its runs are no longer unpriced.
+- The user's live `config.toml` was switched to the same chain (the main model was the only override).
+
+**Not tried with the real model** (quota): the first real message on the new chain, and whether Flash-Lite
+at `minimal` follows Halo's tool calls as reliably as Flash did — the fallback rescues busy/quota errors,
+not a wrong-but-successful call.

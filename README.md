@@ -450,9 +450,10 @@ model has its own small daily quota.
 
 ```toml
 [gemini]
-model = "gemini-3.8-flash"
-fallback_models = ["gemini-3.6-flash", "gemini-3.5-flash-lite"]
-thinking_level = "low"        # minimal | low | medium | high | xhigh (each model accepts some of these)
+model = "gemini-3.5-flash-lite"
+fallback_models = ["gemini-3.6-flash", "gemini-3.1-flash-lite"]
+thinking_level = "minimal"    # minimal | low | medium | high | xhigh (each model accepts some of these;
+                              # Halo asks for `low` instead of `minimal` on models that reject it)
 
 [agent]
 max_steps = 60                # model calls per request
@@ -501,7 +502,8 @@ it on a fallback model.
 
 **How much is left.** The side shows a bar per brain:
 
-- Gemini: the free requests left today (20 per model per day, counted by Halo);
+- Gemini: the free requests left today (counted by Halo per model: 500 a day for each Flash-Lite, 20 for the
+  Flash models — Google's real refusal is what pauses a model, the bar just shows the count);
 - DeepSeek: the balance its API reports, against the highest balance Halo has seen;
 - Claude and OpenAI: what is left of the monthly budget you set for the key (US$ 10 to start), from the
   token counts and prices. No API key can read an account's credit, or a Claude Code or ChatGPT
