@@ -34,10 +34,6 @@ impl Intro {
         Self { start: None, reduced: true }
     }
 
-    pub fn running(&self) -> bool {
-        self.start.is_some()
-    }
-
     /// Paints the opening over everything, while it runs; ends it when done or skipped.
     pub fn paint(&mut self, ctx: &egui::Context, window: Rect) {
         let Some(start) = self.start else { return };
@@ -51,7 +47,7 @@ impl Intro {
             return;
         }
         ctx.request_repaint();
-        let painter = ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("aureola-intro")));
+        let painter = ctx.layer_painter(LayerId::new(Order::Foreground, Id::unique("aureola-intro")));
         if self.reduced {
             let a = 1.0 - t / REDUCED_END;
             painter.rect_filled(window, egui::CornerRadius::ZERO, Color32::from_black_alpha(alpha(a)));

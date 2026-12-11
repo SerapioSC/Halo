@@ -32,7 +32,7 @@ impl Border {
         // Up fast (a flash on each syllable), down slower (a glow that lingers).
         let speed = if target > self.light { 18.0 } else { 4.0 };
         self.light += (target - self.light) * (1.0 - (-dt * speed).exp());
-        let painter = ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("aureola-border")));
+        let painter = ctx.layer_painter(LayerId::new(Order::Foreground, Id::unique("aureola-border")));
         let corner = if maximized { CornerRadius::ZERO } else { CornerRadius::same(CORNER) };
         let light = self.light;
         // The glow inside the edge: a few wider, fainter lines.
