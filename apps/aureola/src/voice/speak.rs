@@ -251,7 +251,7 @@ fn windows_voice(words: &str, stop: &AtomicBool) {
         let script = format!(
             "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
              $v = $s.GetInstalledVoices() | Where-Object {{ $_.Enabled -and $_.VoiceInfo.Culture.Name -eq 'pt-BR' }} | \
-             Select-Object -First 1; if ($v) {{ $s.SelectVoice($v.VoiceInfo.Name) }}; $s.Rate = 1; \
+             Sort-Object {{ $_.VoiceInfo.Gender -ne 'Female' }} | Select-Object -First 1; if ($v) {{ $s.SelectVoice($v.VoiceInfo.Name) }}; $s.Rate = 1; \
              $s.Speak([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encoded}')))"
         );
         let child = std::process::Command::new("powershell.exe")

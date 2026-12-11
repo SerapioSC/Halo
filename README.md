@@ -287,9 +287,9 @@ words appear in the message box as you speak, and you send them when you want.
   under Privacy & security > Microphone.
 
 **Aureola talks back.** When you spoke your message, Aureola says its answer out loud, in Gemini's voice
-(`gemini-3.8-flash-tts`, voice "Puck"), while the orb and the lights move with it. Markdown, tables, code and
+(`gemini-3.8-flash-tts`, voice "Kore", feminine), while the orb and the lights move with it. Markdown, tables, code and
 links' addresses are left out of what is said. Esc, the microphone or a new message quiets it.
-- If Gemini can't speak (no quota, no internet), Windows' own Portuguese voice (Maria) says it instead.
+- If Gemini can't speak (no quota, no internet), Windows' own Portuguese female voice (Maria) says it instead.
 - `voice.speak = "always"` says every answer; `"off"` none.
 
 **Call it by name, no clicks.** Say "Auréola" and what you want, in one go or
@@ -373,7 +373,7 @@ language = "pt-BR"            # the language you speak; "" to detect it
 mode = "smart"                # smart (punctuation, capitals, spoken edits) | verbatim (just the words)
 vocabulary = ["Serapio"]      # your names and slang, so they come out right
 speak = "spoken"              # say answers out loud: spoken (when you spoke) | always | off
-speaker = "Puck"              # Gemini's voice (Kore, Sadachbia, Achird, …)
+speaker = "Kore"              # Gemini's voice (Aoede, Leda, Zephyr, …)
 speech_model = "gemini-3.8-flash-tts"
 wake = true                   # saying "Aureola" starts listening (also the title bar's button)
 follow_up = true              # after a spoken answer, listen a few seconds more

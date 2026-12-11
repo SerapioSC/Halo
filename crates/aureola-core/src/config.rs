@@ -52,7 +52,7 @@ pub struct Voice {
     /// - "always": every answer;
     /// - "off": never.
     pub speak: String,
-    /// Gemini's voice for Aureola ("Puck", "Kore", "Sadachbia"…). If Gemini can't speak (no quota, no
+    /// Gemini's voice for Aureola (female: "Kore", "Aoede", "Leda"…). If Gemini can't speak (no quota, no
     /// internet), Windows' own Portuguese voice does.
     pub speaker: String,
     /// The Gemini model that speaks.
@@ -66,7 +66,7 @@ pub struct Voice {
 
 pub const VOICE_MODES: [&str; 2] = ["smart", "verbatim"];
 pub const SPEAK_MODES: [&str; 3] = ["spoken", "always", "off"];
-pub const DEFAULT_SPEAKER: &str = "Puck";
+pub const DEFAULT_SPEAKER: &str = "Kore";
 pub const DEFAULT_SPEECH_MODEL: &str = "gemini-3.8-flash-tts";
 
 impl Default for Voice {
