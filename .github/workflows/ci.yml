@@ -45,10 +45,20 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
+      # The windows runner already carries the Android SDK; android-actions/setup-android@v3
+      # is broken there (it asks sdkmanager for the long-removed `tools` package), so locate
+      # the preinstalled sdkmanager instead and put it on the PATH.
+      - name: Locate the preinstalled Android SDK
+        run: |
+          if (-not $env:ANDROID_HOME -and $env:ANDROID_SDK_ROOT) { $env:ANDROID_HOME = $env:ANDROID_SDK_ROOT }
+          $cmdline = Join-Path $env:ANDROID_HOME 'cmdline-tools\latest\bin'
+          if (-not (Test-Path (Join-Path $cmdline 'sdkmanager.bat'))) { throw "sdkmanager.bat not found under $env:ANDROID_HOME" }
+          Add-Content $env:GITHUB_PATH $cmdline
 
       - name: Install SDK packages
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+        run: |
+          1..40 | ForEach-Object { 'y' } | sdkmanager --licenses
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -59,7 +69,9 @@ jobs:
       # the keystore and its password never leave the dev machine.
       - name: Write local.properties
         run: |
-          $sdk = $env:ANDROID_SDK_ROOT -replace '\\', '/'
+          $sdk = $env:ANDROID_SDK_ROOT
+          if (-not $sdk) { $sdk = $env:ANDROID_HOME }
+          $sdk = $sdk -replace '\\', '/'
           "sdk.dir=$sdk" | Out-File -Encoding ascii apps/android/local.properties
           "halo.host=ci.invalid" | Out-File -Encoding ascii -Append apps/android/local.properties
 
