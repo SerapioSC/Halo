@@ -1399,7 +1399,8 @@ async fn a_minimal_thinking_chain_downgrades_for_models_that_reject_it() {
     assert_eq!(finished(&events).0, RunOutcome::Done);
     assert_eq!(h.models(), ["gemini-3.5-flash-lite", "gemini-3.8-flash"]);
     let requests = h.requests();
-    let level = |i: usize| requests[i]["generationConfig"]["thinkingConfig"]["thinkingLevel"].as_str().unwrap().to_string();
+    let level =
+        |i: usize| requests[i]["generationConfig"]["thinkingConfig"]["thinkingLevel"].as_str().unwrap().to_string();
     assert_eq!(level(0), "MINIMAL");
     assert_eq!(level(1), "LOW", "3.8 Flash has no minimal: Halo asks for low instead of dying on its 400");
 }

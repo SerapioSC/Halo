@@ -1368,8 +1368,10 @@ impl Agent {
             } else {
                 adjusted = request.clone();
                 if let Some(config) = adjusted.generation_config.as_mut() {
-                    config.thinking_config =
-                        Some(ThinkingConfig { thinking_level: Some(level.to_ascii_uppercase()), include_thoughts: None });
+                    config.thinking_config = Some(ThinkingConfig {
+                        thinking_level: Some(level.to_ascii_uppercase()),
+                        include_thoughts: None,
+                    });
                 }
                 &adjusted
             };

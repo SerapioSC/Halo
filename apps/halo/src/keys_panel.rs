@@ -114,7 +114,8 @@ impl KeysPanel {
         let now = SystemTime::now();
         let mut bars = Vec::new();
         if self.has_gemini {
-            let total: u32 = self.gemini_models.iter().map(|m| keys::gemini_free_per_day(m)).sum::<u32>().max(GEMINI_FREE_PER_DAY);
+            let total: u32 =
+                self.gemini_models.iter().map(|m| keys::gemini_free_per_day(m)).sum::<u32>().max(GEMINI_FREE_PER_DAY);
             let used: u32 = self.gemini_models.iter().map(|m| keys::gemini_today(&self.keys, m, now)).sum();
             let out = self.gemini_models.iter().map(|m| meter::get(m).out).collect::<Option<Vec<_>>>();
             bars.push(Bar {

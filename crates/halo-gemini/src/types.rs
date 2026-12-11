@@ -198,7 +198,8 @@ pub struct ThinkingConfig {
 
 /// Gemini models that accept `thinkingLevel: "MINIMAL"` (checked 2026-12-11 against Google's
 /// thinking docs): the Flash-Lites and 3.6 Flash. Others floor at `low` (3.8 Flash, Gemini 4).
-const MINIMAL_MODELS: [&str; 4] = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3-flash-preview"];
+const MINIMAL_MODELS: [&str; 4] =
+    ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3-flash-preview"];
 
 /// The thinking level to actually send to `model` when `asked` is configured. Only `minimal`
 /// is downgraded — to `low` — for a Gemini model that rejects it: sending it there is a hard
