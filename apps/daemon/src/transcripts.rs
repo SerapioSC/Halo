@@ -187,7 +187,19 @@ impl Transcripts {
         list
     }
 
-    pub fn events(&self, session_id: &str) -> Option<Vec<Event>> {
+    pub fn events(&mut self, session_id: &str) -> Option<Vec<Event>> {
+        if !self.sessions.contains_key(session_id) {
+            // Older than the newest MAX_SESSIONS kept in memory: read its file back (a search
+            // hit can point here). Through a throwaway Transcripts, so closing the dangling
+            // runs of that old file cannot touch the runs in progress here.
+            if let Some(path) = self.file(session_id) {
+                let mut one = Transcripts { dir: self.dir.clone(), ..Transcripts::default() };
+                one.load(&path);
+                if let Some(conversation) = one.sessions.remove(session_id) {
+                    self.sessions.insert(session_id.to_string(), conversation);
+                }
+            }
+        }
         self.sessions.get(session_id).map(|c| c.events.iter().cloned().collect())
     }
 }
@@ -257,6 +269,25 @@ mod tests {
         assert_eq!(list[1].title, "list the biggest files");
         assert_eq!((list[1].started_ms, list[1].updated_ms, list[1].runs, list[1].running), (1, 6, 1, false));
         assert!(t.events("nope").is_none());
+    }
+
+    #[test]
+    fn a_conversation_not_in_memory_is_read_back_from_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut writer = Transcripts { dir: Some(dir.path().to_path_buf()), ..Transcripts::default() };
+        writer.record(1, &started("r1", "s-old", "conversa antiga"));
+        writer.record(2, &delta("r1", "resposta antiga"));
+        writer.record(3, &finished("r1", "s-old"));
+
+        // A fresh store over the same folder, before anything is loaded into it.
+        let mut reader = Transcripts { dir: Some(dir.path().to_path_buf()), ..Transcripts::default() };
+        assert!(reader.list().is_empty());
+        let events = reader.events("s-old").expect("read back from disk");
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[1], delta("r1", "resposta antiga"));
+        assert_eq!(reader.list()[0].title, "conversa antiga");
+        assert!(!reader.list()[0].running);
+        assert!(reader.events("nope").is_none());
     }
 
     #[test]

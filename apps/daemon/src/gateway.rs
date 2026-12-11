@@ -19,9 +19,9 @@ use futures_util::{SinkExt, StreamExt};
 use halo_agent::{Agent, Settings};
 use halo_core::{ConfigStore, Paths};
 use halo_protocol::methods::{
-    self, ApprovalParams, AuthParams, AuthResult, CancelParams, DaemonInfo, KeyStatus, OkResult, PingResult,
-    QuestionParams, SendParams, SendResult, SessionList, SubscribeResult, ToolCallParams, ToolCallResult, ToolInfo,
-    ToolList, TranscriptParams,
+    self, ApprovalParams, AuthParams, AuthResult, CancelParams, ConversationSearchHit, ConversationSearchParams,
+    ConversationSearchResult, DaemonInfo, KeyStatus, OkResult, PingResult, QuestionParams, SendParams, SendResult,
+    SessionList, SubscribeResult, ToolCallParams, ToolCallResult, ToolInfo, ToolList, TranscriptParams,
 };
 use halo_protocol::rpc::codes;
 use halo_protocol::{Event, Notification, PROTOCOL_VERSION, Request, Response, RpcError, WS_PATH};
@@ -353,6 +353,26 @@ fn handle(
             } else {
                 Err(RpcError::new(codes::REFUSED, "that conversation is unknown or still running"))
             }
+        }),
+        methods::SESSION_SEARCH => params::<ConversationSearchParams>(request.params).and_then(|p| {
+            let titles: std::collections::HashMap<String, String> =
+                state.0.events.sessions().into_iter().map(|s| (s.session_id, s.title)).collect();
+            let limit = p.limit.unwrap_or(50).min(200);
+            let hits = state
+                .0
+                .agent
+                .search_sessions(&p.query)
+                .into_iter()
+                .take(limit)
+                .map(|hit| ConversationSearchHit {
+                    title: titles.get(&hit.session_id).cloned(),
+                    session_id: hit.session_id,
+                    role: hit.role,
+                    snippet: hit.snippet,
+                    at: hit.at,
+                })
+                .collect();
+            to_value(ConversationSearchResult { hits })
         }),
         methods::TOOLS_LIST => to_value(ToolList {
             tools: state

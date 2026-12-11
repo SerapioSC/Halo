@@ -9,7 +9,7 @@ use std::time::Duration;
 use eframe::egui;
 use halo_client::Client;
 use halo_core::{Paths, secrets};
-use halo_protocol::methods::{KeyStatus, SessionInfo};
+use halo_protocol::methods::{ConversationSearchHit, KeyStatus, SessionInfo};
 use halo_protocol::{Event, EventEnvelope};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
@@ -44,6 +44,10 @@ pub enum Command {
     Open(String),
     /// Removes a conversation from the list.
     Delete(String),
+    /// Searches what was said in old conversations.
+    Search {
+        query: String,
+    },
 }
 
 pub enum Update {
@@ -66,6 +70,8 @@ pub enum Update {
     Notice(String),
     /// The conversations, newest first (after connecting, and whenever one starts or ends).
     Sessions(Vec<SessionInfo>),
+    /// Where a search term appears in old conversations, newest first.
+    SearchResults(Vec<ConversationSearchHit>),
     /// An older conversation, opened from the list.
     Opened {
         session_id: String,
@@ -281,6 +287,10 @@ async fn execute(client: &Client, command: Command) -> Option<Update> {
             },
             Err(e) => Update::Notice(e),
         }),
+        Command::Search { query } => match client.search_conversations(&query, None).await {
+            Ok(result) => Some(Update::SearchResults(result.hits)),
+            Err(e) => Some(Update::Notice(e.to_string())),
+        },
         // Handled where the live stream is (they move it on).
         Command::Open(_) | Command::Delete(_) => None,
     }

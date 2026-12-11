@@ -213,6 +213,8 @@ pub fn step(tool: &str, args: &serde_json::Value, summary: &str, running: bool) 
 /// The line that stands for a finished run of steps: "6 passos · 12 s".
 pub const NEW_CHAT: &str = "Nova conversa";
 pub const NO_CHATS: &str = "Suas conversas aparecem aqui.";
+pub const SEARCH_HINT: &str = "Buscar nas conversas…";
+pub const NO_MATCHES: &str = "Nada encontrado.";
 pub const UNTITLED: &str = "Conversa sem título";
 pub const DELETE_HINT: &str = "Apagar esta conversa";
 pub const DELETE_CONFIRM: &str = "Apagar?";

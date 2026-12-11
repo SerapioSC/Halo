@@ -4,7 +4,7 @@ use std::io::Write;
 
 use anyhow::bail;
 use halo_client::{Client, ClientError};
-use halo_protocol::methods::CostSummary;
+use halo_protocol::methods::{ConversationSearchResult, CostSummary};
 use halo_protocol::rpc::codes;
 use halo_protocol::{Event, EventEnvelope, RunOutcome, TokenUsage};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -218,6 +218,24 @@ pub fn print_cost(cost: &CostSummary) {
         None => println!("Model {}: no price known, so costs show as unknown", cost.model),
     }
     println!("These are paid-tier estimates; on Gemini's free tier the requests cost nothing.");
+}
+
+/// The hits of `halo-cli search`, newest first: when, whose message, and the text around the match.
+pub fn print_search_hits(result: &ConversationSearchResult) {
+    if result.hits.is_empty() {
+        println!("No conversation mentions that.");
+        return;
+    }
+    for hit in &result.hits {
+        let who = if hit.role == "user" { "you" } else { "Halo" };
+        let title = hit.title.as_deref().unwrap_or(&hit.session_id);
+        let day = if hit.at.len() >= 10 { &hit.at[..10] } else { &hit.at };
+        if day.is_empty() {
+            println!("[{who}] {title}: {}", hit.snippet);
+        } else {
+            println!("[{day} · {who}] {title}: {}", hit.snippet);
+        }
+    }
 }
 
 /// `1234567` → `"1,234,567"`.

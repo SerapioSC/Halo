@@ -19,9 +19,9 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use halo_core::Paths;
 use halo_protocol::methods::{
-    self, ApprovalParams, AuthParams, AuthResult, CancelParams, CostSummary, DaemonInfo, KeyStatus, OkResult,
-    PingResult, QuestionParams, SendParams, SendResult, SessionList, SubscribeResult, ToolCallParams, ToolCallResult,
-    ToolList, Transcript, TranscriptParams,
+    self, ApprovalParams, AuthParams, AuthResult, CancelParams, ConversationSearchParams, ConversationSearchResult,
+    CostSummary, DaemonInfo, KeyStatus, OkResult, PingResult, QuestionParams, SendParams, SendResult, SessionList,
+    SubscribeResult, ToolCallParams, ToolCallResult, ToolList, Transcript, TranscriptParams,
 };
 
 use halo_protocol::{EventEnvelope, GatewayInfo, Request, RpcError, ServerMessage};
@@ -265,6 +265,11 @@ impl Client {
     /// Removes a conversation from the list.
     pub async fn delete_session(&self, session_id: &str) -> Result<OkResult> {
         self.call(methods::SESSION_DELETE, TranscriptParams { session_id: session_id.to_string() }).await
+    }
+
+    /// Old conversations whose messages contain `query`, newest first. No model involved.
+    pub async fn search_conversations(&self, query: &str, limit: Option<usize>) -> Result<ConversationSearchResult> {
+        self.call(methods::SESSION_SEARCH, ConversationSearchParams { query: query.to_string(), limit }).await
     }
 
     /// The tools other programs may use through Halo (its MCP server).

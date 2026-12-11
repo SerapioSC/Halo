@@ -4,7 +4,7 @@
 //! narrow window it slides over the conversation instead of pushing it aside.
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, FontId, Id, Rect, Sense, Stroke, pos2, vec2};
-use halo_protocol::methods::SessionInfo;
+use halo_protocol::methods::{ConversationSearchHit, SessionInfo};
 
 use crate::motion;
 use crate::text;
@@ -20,6 +20,8 @@ pub enum Picked {
     New,
     Open(String),
     Delete(String),
+    /// Search the conversations for this (Enter in the box; empty clears the hits).
+    Search(String),
     Close,
 }
 
@@ -31,16 +33,20 @@ pub struct Sidebar {
     /// The conversation whose bin was clicked once, and when (a second click soon after removes
     /// it).
     confirm: Option<(String, f64)>,
+    /// What is typed in the search box; while it is not empty, the list shows the hits instead.
+    query: String,
 }
 
 impl Sidebar {
     /// Draws the side's content in `rect` (its full size, even while it slides: what is out of
     /// view is clipped). `current` is the conversation shown.
+    #[allow(clippy::too_many_arguments)] // rect, list, hits, current, time and footer: one each.
     pub fn ui(
         &mut self,
         ui: &mut egui::Ui,
         rect: Rect,
         sessions: &[SessionInfo],
+        hits: &[ConversationSearchHit],
         current: Option<&str>,
         now_ms: u64,
         footer: f32,
@@ -91,13 +97,45 @@ impl Sidebar {
             picked = Some(Picked::New);
         }
 
+        // Search what was said before: Enter asks the brain, which answers with the hits;
+        // clearing the box goes back to the list.
+        let search_rect = Rect::from_min_size(pos2(inner.left(), new_rect.bottom() + 8.0), vec2(inner.width(), 30.0));
+        let mut search_ui = ui.new_child(
+            egui::UiBuilder::new().max_rect(search_rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        let response = search_ui.add(
+            egui::TextEdit::singleline(&mut self.query).hint_text(text::SEARCH_HINT).desired_width(search_rect.width()),
+        );
+        if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            picked = Some(Picked::Search(self.query.clone()));
+        } else if response.changed() && self.query.is_empty() {
+            picked = Some(Picked::Search(String::new()));
+        }
+
         // The list.
-        let list = Rect::from_min_max(pos2(rect.left(), new_rect.bottom() + 10.0), rect.max - vec2(0.0, footer));
+        let list = Rect::from_min_max(pos2(rect.left(), search_rect.bottom() + 10.0), rect.max - vec2(0.0, footer));
         let mut child =
             ui.new_child(egui::UiBuilder::new().max_rect(list).layout(egui::Layout::top_down(egui::Align::Min)));
         child.set_clip_rect(list.intersect(ui.clip_rect()));
         egui::ScrollArea::vertical().id_salt("side-list").auto_shrink([false, false]).show(&mut child, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
+            if !self.query.is_empty() {
+                if hits.is_empty() {
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(20.0);
+                        ui.label(egui::RichText::new(text::NO_MATCHES).size(12.5).color(FAINT));
+                    });
+                } else {
+                    for hit in hits {
+                        if let Some(p) = hit_row(ui, hit, current == Some(hit.session_id.as_str())) {
+                            picked = Some(p);
+                        }
+                    }
+                }
+                ui.add_space(12.0);
+                return;
+            }
             if sessions.is_empty() {
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
@@ -208,6 +246,33 @@ impl Sidebar {
         }
         picked
     }
+}
+
+/// One search hit: the conversation's title over the text that matched. A click opens it.
+fn hit_row(ui: &mut egui::Ui, hit: &ConversationSearchHit, current: bool) -> Option<Picked> {
+    let (full, _) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
+    let rect = full.shrink2(vec2(10.0, 2.0));
+    let id = Id::unique(("side-hit", &hit.session_id));
+    let response = ui.interact(rect, id, Sense::click());
+    let title = hit.title.as_deref().filter(|t| !t.is_empty()).unwrap_or(text::UNTITLED);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
+    let hovered = ui.rect_contains_pointer(rect) || response.has_focus();
+    let painter = ui.painter();
+    if current || hovered {
+        painter.rect_filled(rect, CornerRadius::same(8), if current { SURFACE_HI } else { SURFACE });
+    }
+    if current {
+        let mark = Rect::from_min_size(pos2(rect.left(), rect.center().y - 7.0), vec2(2.5, 14.0));
+        painter.rect_filled(mark, CornerRadius::same(2), CYAN);
+    }
+    let ink = if current || hovered { PAPER } else { theme::lerp(MIST, PAPER, 0.35) };
+    let room =
+        Rect::from_min_max(pos2(rect.left() + 12.0, rect.top() + 7.0), pos2(rect.right() - 8.0, rect.top() + 26.0));
+    theme::paint_clipped(painter, room, title, FontId::proportional(13.5), ink);
+    let room =
+        Rect::from_min_max(pos2(rect.left() + 12.0, rect.top() + 27.0), pos2(rect.right() - 8.0, rect.bottom() - 4.0));
+    theme::paint_clipped(painter, room, &hit.snippet, FontId::proportional(12.0), FAINT);
+    response.on_hover_cursor(CursorIcon::PointingHand).clicked().then(|| Picked::Open(hit.session_id.clone()))
 }
 
 /// Draws the side: docked on the left (it takes room from the conversation) or, in a narrow

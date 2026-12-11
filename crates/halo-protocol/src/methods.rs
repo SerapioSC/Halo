@@ -37,6 +37,9 @@ pub const SESSION_LIST: &str = "session.list";
 pub const SESSION_TRANSCRIPT: &str = "session.transcript";
 /// `TranscriptParams` → `OkResult`: removes a conversation from the list (not while it runs).
 pub const SESSION_DELETE: &str = "session.delete";
+/// `ConversationSearchParams` → `ConversationSearchResult`: old conversations whose messages
+/// contain the query, newest first. Searches the session logs; no model involved.
+pub const SESSION_SEARCH: &str = "session.search";
 
 /// no params → `ToolList`: the tools other programs may use through Halo (its MCP server).
 pub const TOOLS_LIST: &str = "tools.list";
@@ -176,6 +179,33 @@ pub struct SessionInfo {
 pub struct SessionList {
     /// Newest first. Kept on disk, so older conversations are listed after a restart too.
     pub sessions: Vec<SessionInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationSearchParams {
+    pub query: String,
+    /// Most hits to return; the daemon caps it.
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationSearchHit {
+    pub session_id: String,
+    /// The conversation's title when it is in the recent list; `None` for older ones.
+    pub title: Option<String>,
+    /// `"user"` or `"model"`: whose message matched.
+    pub role: String,
+    /// The message text around the match.
+    pub snippet: String,
+    /// When the message was logged (UTC, ISO); empty when unknown.
+    pub at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationSearchResult {
+    /// Newest first.
+    pub hits: Vec<ConversationSearchHit>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -41,6 +41,12 @@ enum Command {
     },
     /// Show today's estimated spending, the limits and the model's price.
     Cost,
+    /// Search old conversations for text that was said in them (no model involved).
+    Search {
+        /// The words to look for, e.g. `halo-cli search café da manhã`.
+        #[arg(required = true, trailing_var_arg = true)]
+        query: Vec<String>,
+    },
     /// Start Halo without a window (its brain only), if it is not running.
     Start,
     /// Quit Halo (closes its window too).
@@ -109,6 +115,11 @@ async fn run(command: Option<Command>) -> anyhow::Result<()> {
         Command::Cost => {
             let client = Client::connect_discovered(&paths, CLIENT_NAME).await?;
             chat::print_cost(&client.cost_summary().await?);
+            Ok(())
+        }
+        Command::Search { query } => {
+            let client = Client::connect_discovered(&paths, CLIENT_NAME).await?;
+            chat::print_search_hits(&client.search_conversations(&query.join(" "), None).await?);
             Ok(())
         }
         Command::Start => start(&paths).await,

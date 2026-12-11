@@ -123,6 +123,104 @@ impl Session {
     }
 }
 
+/// One place where a search term appears in an old conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchHit {
+    pub session_id: String,
+    pub role: String,
+    /// The message text around the match, whitespace folded, with `…` where it was cut.
+    pub snippet: String,
+    /// When the message was logged (UTC, ISO). Empty when the log line had no time.
+    pub at: String,
+}
+
+/// Folds case, accents (Portuguese first) and whitespace runs to one char per original char, so a
+/// match position in the folded text maps back to the same char position in the original:
+/// `café` is found by `cafe`, `AMANHÃ` by `amanha`.
+fn fold(text: &str) -> Vec<char> {
+    text.chars()
+        .map(|c| {
+            if c.is_whitespace() {
+                return ' ';
+            }
+            match c.to_lowercase().next().unwrap_or(c) {
+                'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+                'è' | 'é' | 'ê' | 'ë' => 'e',
+                'ì' | 'í' | 'î' | 'ï' => 'i',
+                'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' => 'o',
+                'ù' | 'ú' | 'û' | 'ü' => 'u',
+                'ç' => 'c',
+                'ñ' => 'n',
+                'ý' | 'ÿ' => 'y',
+                other => other,
+            }
+        })
+        .collect()
+}
+
+/// The part of `message` around the first match of `needle` (already folded), or `None`.
+fn snippet_around(message: &str, needle: &[char]) -> Option<String> {
+    if needle.is_empty() {
+        return None;
+    }
+    let folded = fold(message);
+    let start = folded.windows(needle.len()).position(|w| w == needle)?;
+    let chars: Vec<char> = message.chars().collect();
+    let from = start.saturating_sub(40);
+    let to = (start + needle.len() + 40).min(chars.len());
+    let mut snippet: String =
+        chars[from..to].iter().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+    if from > 0 {
+        snippet = format!("…{snippet}");
+    }
+    if to < chars.len() {
+        snippet = format!("{snippet}…");
+    }
+    Some(snippet)
+}
+
+/// Searches every conversation log in `dir` for text messages containing `query`, newest first
+/// (at most 50 hits). Local and model-free; lines that are not `content` records, files that are
+/// not session logs and unreadable files are skipped.
+pub fn search(dir: &Path, query: &str) -> Vec<SearchHit> {
+    let needle = fold(query.trim());
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut hits = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+        if !valid_id(stem) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        for line in text.lines() {
+            let Ok(record) = serde_json::from_str::<Value>(line) else { continue };
+            if record["kind"].as_str() != Some("content") {
+                continue;
+            }
+            let content = &record["content"];
+            let role = content["role"].as_str().unwrap_or_default().to_string();
+            let at = record["at"].as_str().unwrap_or_default().to_string();
+            let Some(parts) = content["parts"].as_array() else { continue };
+            for part in parts {
+                let Some(message) = part["text"].as_str() else { continue };
+                if let Some(snippet) = snippet_around(message, &needle) {
+                    hits.push(SearchHit { session_id: stem.to_string(), role: role.clone(), snippet, at: at.clone() });
+                }
+            }
+        }
+    }
+    hits.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.session_id.cmp(&b.session_id)));
+    hits.truncate(50);
+    hits
+}
+
 /// Session ids are made by Halo (`s-…`): letters, digits and dashes, nothing that leaves the folder.
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
@@ -209,5 +307,31 @@ mod tests {
         let len = session.history.len();
         session.repair(len, "x");
         assert_eq!(session.history.len(), len);
+    }
+
+    #[test]
+    fn search_finds_messages_without_accents_or_case() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = Session::new("s-1".into(), Some(dir.path().to_path_buf()));
+        session.push(Content::user_text("Quero um café da manhã reforçado"));
+        session.push(Content::model(vec![Part::text("Amanhã de manhã, sem falta.")]));
+        // Not a session log: never searched.
+        std::fs::write(dir.path().join("notas.txt"), "café").unwrap();
+
+        let hits = search(dir.path(), "cafe");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].session_id, "s-1");
+        assert_eq!(hits[0].role, "user");
+        assert!(hits[0].snippet.contains("café"), "snippet keeps the original text: {}", hits[0].snippet);
+        assert!(!hits[0].at.is_empty());
+
+        let hits = search(dir.path(), "AMANHÃ");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].role, "model");
+        assert!(hits[0].snippet.contains("Amanhã"));
+
+        assert!(search(dir.path(), "  ").is_empty());
+        assert!(search(dir.path(), "jantar").is_empty());
+        assert!(search(&dir.path().join("nao-existe"), "cafe").is_empty());
     }
 }

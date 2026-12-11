@@ -160,6 +160,10 @@ maximize, and drag any edge to resize it.
 - **Delete one:** the bin on its line, then **Apagar?** to confirm.
 - **Hide the list:** the button at the top left, or **Ctrl+Shift+S**. Halo remembers your choice.
 - **Narrow window:** the list floats over the conversation instead of taking room from it.
+- **Search old conversations:** the box at the top of the list: type words and press **Enter**; Halo shows every
+  conversation where they were said (its title over the matching text), newest first, and a click opens it. Case
+  and accents do not matter ("cafe" finds "café"). `halo-cli search <words>` does the same in the terminal.
+  No model request is spent.
 
 The message box is one slim row at the bottom: what you write, then the microphone and send (send turns into
 stop while Halo works). A long text makes it grow. Behind the conversation, three soft lights drift slowly and

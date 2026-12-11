@@ -451,6 +451,12 @@ impl Agent {
         self.start(session_id, text, Vec::new(), settings, client)
     }
 
+    /// Searches old conversations by what was said in them, newest first. Reads the session
+    /// logs on disk; no model involved.
+    pub fn search_sessions(&self, query: &str) -> Vec<session::SearchHit> {
+        session::search(&self.sessions_dir, query)
+    }
+
     fn start(
         self: &Arc<Self>,
         session_id: Option<String>,

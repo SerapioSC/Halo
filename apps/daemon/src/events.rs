@@ -78,7 +78,7 @@ impl EventBus {
 
     /// A conversation's events and the `seq` they are current up to; `None` if unknown.
     pub fn transcript(&self, session_id: &str) -> Option<Transcript> {
-        let state = self.state.lock().expect("event bus lock");
+        let mut state = self.state.lock().expect("event bus lock");
         let events = state.transcripts.events(session_id)?;
         Some(Transcript { session_id: session_id.to_string(), events, last_seq: state.seq })
     }
