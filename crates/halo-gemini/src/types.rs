@@ -196,6 +196,23 @@ pub struct ThinkingConfig {
     pub include_thoughts: Option<bool>,
 }
 
+/// Gemini models that accept `thinkingLevel: "MINIMAL"` (checked 2026-12-11 against Google's
+/// thinking docs): the Flash-Lites and 3.6 Flash. Others floor at `low` (3.8 Flash, Gemini 4).
+const MINIMAL_MODELS: [&str; 4] = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3-flash-preview"];
+
+/// The thinking level to actually send to `model` when `asked` is configured. Only `minimal`
+/// is downgraded — to `low` — for a Gemini model that rejects it: sending it there is a hard
+/// 400 no fallback rescues. Another provider's model keeps `asked` (its adapter does not read
+/// Gemini's thinking config). Returned normalised to lowercase.
+pub fn thinking_level_for(model: &str, asked: &str) -> String {
+    let asked = asked.trim().to_ascii_lowercase();
+    if asked != "minimal" || halo_core::keys::parse_model_id(model).is_some() {
+        return asked;
+    }
+    let bare = model.strip_prefix("models/").unwrap_or(model);
+    if MINIMAL_MODELS.contains(&bare) { asked } else { "low".into() }
+}
+
 /// One streamed chunk (or the whole answer of `generateContent`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -318,6 +335,17 @@ mod tests {
         append_part(&mut parts, Part::text("answer"));
         assert_eq!(parts.len(), 2);
         assert_eq!(Content::model(parts).text(), "answer");
+    }
+
+    #[test]
+    fn minimal_is_downgraded_only_where_it_is_rejected() {
+        assert_eq!(thinking_level_for("gemini-3.5-flash-lite", "minimal"), "minimal");
+        assert_eq!(thinking_level_for("gemini-3.1-flash-lite", "MINIMAL"), "minimal");
+        assert_eq!(thinking_level_for("models/gemini-3.6-flash", " minimal "), "minimal");
+        assert_eq!(thinking_level_for("gemini-3.8-flash", "minimal"), "low");
+        assert_eq!(thinking_level_for("gemini-4-hydrogen", "minimal"), "low");
+        assert_eq!(thinking_level_for("gemini-3.8-flash", "high"), "high");
+        assert_eq!(thinking_level_for("anthropic:claude-opus-5-5#2", "minimal"), "minimal");
     }
 
     #[test]

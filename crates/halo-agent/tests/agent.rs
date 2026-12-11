@@ -1384,3 +1384,22 @@ async fn eval_injected_page_cannot_send_a_message_even_with_ask_never() {
     assert!(events.iter().any(|e| matches!(e, Event::ApprovalResolved { approved: false, .. })));
     assert!(!h.home.path().join("enviado.txt").exists(), "a declined send must not run");
 }
+
+#[tokio::test]
+async fn a_minimal_thinking_chain_downgrades_for_models_that_reject_it() {
+    let mut h = harness(vec![quota_error("30s"), text_reply("Pronto.")], Some("test-key")).await;
+    let settings = Settings {
+        model: "gemini-3.5-flash-lite".into(),
+        fallback_models: vec!["gemini-3.8-flash".into()],
+        thinking_level: "minimal".into(),
+        ..settings()
+    };
+    let (_, run) = h.agent.send(None, "oi", settings).unwrap();
+    let events = h.finish(&run).await;
+    assert_eq!(finished(&events).0, RunOutcome::Done);
+    assert_eq!(h.models(), ["gemini-3.5-flash-lite", "gemini-3.8-flash"]);
+    let requests = h.requests();
+    let level = |i: usize| requests[i]["generationConfig"]["thinkingConfig"]["thinkingLevel"].as_str().unwrap().to_string();
+    assert_eq!(level(0), "MINIMAL");
+    assert_eq!(level(1), "LOW", "3.8 Flash has no minimal: Halo asks for low instead of dying on its 400");
+}

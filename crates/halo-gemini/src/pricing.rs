@@ -40,6 +40,11 @@ const TABLE: &[Entry] = &[
         from: ALWAYS,
         price: Price { input: 0.30, output: 2.50, cached_input: 0.03 },
     },
+    Entry {
+        model: "gemini-3.1-flash-lite",
+        from: ALWAYS,
+        price: Price { input: 0.25, output: 1.50, cached_input: 0.025 },
+    },
     Entry { model: "gemini-4-hydrogen", from: ALWAYS, price: Price { input: 1.50, output: 7.50, cached_input: 0.075 } },
     Entry { model: "gemini-4-neon", from: ALWAYS, price: Price { input: 3.00, output: 15.00, cached_input: 0.15 } },
     Entry { model: "gemini-4-carbon", from: ALWAYS, price: Price { input: 4.00, output: 20.00, cached_input: 0.20 } },
@@ -90,6 +95,10 @@ mod tests {
         assert_eq!(price_for("gemini-3.8-flash", day(2026, 12, 31)), Some(FLASH_2026));
         assert_eq!(price_for("models/gemini-3.8-flash", day(2027, 1, 1)), Some(FLASH_2027));
         assert_eq!(price_for("gemini-3.8-flash-lite", day(2026, 12, 8)), None);
+        assert_eq!(
+            price_for("gemini-3.1-flash-lite", day(2026, 12, 8)),
+            Some(Price { input: 0.25, output: 1.50, cached_input: 0.025 })
+        );
         assert_eq!(price_for("unknown-model", day(2026, 12, 8)), None);
         assert_eq!(price_for("anthropic:claude-opus-5-5#3", day(2026, 12, 8)).map(|p| p.output), Some(20.00));
     }

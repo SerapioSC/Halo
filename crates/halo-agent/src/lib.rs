@@ -1359,6 +1359,20 @@ impl Agent {
                 *model = next;
             }
 
+            // `minimal` thinking is a hard 400 (no fallback) on models that floor at `low`:
+            // ask for the level this model accepts, cloning the request only when it differs.
+            let level = halo_gemini::thinking_level_for(model, &settings.thinking_level);
+            let mut adjusted;
+            let request = if level.eq_ignore_ascii_case(&settings.thinking_level) {
+                request
+            } else {
+                adjusted = request.clone();
+                if let Some(config) = adjusted.generation_config.as_mut() {
+                    config.thinking_config =
+                        Some(ThinkingConfig { thinking_level: Some(level.to_ascii_uppercase()), include_thoughts: None });
+                }
+                &adjusted
+            };
             let result = tokio::select! {
                 () = cancel.cancelled() => return Err(Stop::cancelled()),
                 result = self.answer(key, model, request) => result,

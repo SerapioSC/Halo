@@ -13,10 +13,12 @@ use crate::fs::atomic_write;
 use crate::{Error, Result};
 
 pub const LOG_LEVELS: [&str; 5] = ["trace", "debug", "info", "warn", "error"];
-pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.8-flash";
+pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.5-flash-lite";
 /// Tried in this order when the main model is busy or out of quota. Each model has its own
-/// free-tier quota, and all of them accept `thinking_level = "low"`.
-pub const DEFAULT_FALLBACK_MODELS: [&str; 2] = ["gemini-3.6-flash", "gemini-3.5-flash-lite"];
+/// free-tier quota (checked 2026-12-11: the Flash-Lites allow 500 requests a day, Flash 20),
+/// and all of them accept `thinking_level = "minimal"` — models that do not are never put in
+/// the default chain, because Halo sends one thinking level to every model of a run.
+pub const DEFAULT_FALLBACK_MODELS: [&str; 2] = ["gemini-3.6-flash", "gemini-3.1-flash-lite"];
 /// Gemini `thinkingLevel` values. Which ones a model accepts varies (3.8 Flash: low, medium, high).
 pub const THINKING_LEVELS: [&str; 5] = ["minimal", "low", "medium", "high", "xhigh"];
 
@@ -187,7 +189,7 @@ impl Default for Gemini {
         Self {
             model: DEFAULT_GEMINI_MODEL.into(),
             fallback_models: DEFAULT_FALLBACK_MODELS.map(String::from).to_vec(),
-            thinking_level: "low".into(),
+            thinking_level: "minimal".into(),
         }
     }
 }
@@ -248,8 +250,9 @@ impl Config {
             self.gemini.thinking_level = thinking;
         } else {
             fixes.push(format!(
-                "gemini.thinking_level {:?} is not one of {THINKING_LEVELS:?}; using \"low\"",
-                self.gemini.thinking_level
+                "gemini.thinking_level {:?} is not one of {THINKING_LEVELS:?}; using {:?}",
+                self.gemini.thinking_level,
+                Gemini::default().thinking_level
             ));
             self.gemini.thinking_level = Gemini::default().thinking_level;
         }
@@ -538,7 +541,7 @@ mod tests {
 
         let mut c = Config::default();
         c.gemini.fallback_models =
-            vec![" gemini-3.6-flash ".into(), String::new(), "gemini-3.8-flash".into(), "gemini-3.6-flash".into()];
+            vec![" gemini-3.6-flash ".into(), String::new(), "gemini-3.5-flash-lite".into(), "gemini-3.6-flash".into()];
         assert!(c.sanitize().is_empty());
         assert_eq!(c.gemini.fallback_models, ["gemini-3.6-flash"]);
     }

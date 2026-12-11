@@ -16,8 +16,20 @@ use crate::secrets;
 use crate::time::utc_date;
 
 const FILE: &str = "keys.json";
-/// Gemini's free tier: requests a day for one model (what Halo shows until Google says "no more").
+/// Gemini's free tier for most models: requests a day for one model (what Halo shows until
+/// Google says "no more"). The Flash-Lites are the exception (see [`gemini_free_per_day`]).
 pub const GEMINI_FREE_PER_DAY: u32 = 20;
+
+/// How many free requests a day one Gemini model allows, checked 2026-12-11 against Google's
+/// rate-limit page: the Flash models sit at 20, each Flash-Lite at 500. Display only — Google's
+/// real 429 is what pauses a model; this never gates routing.
+pub fn gemini_free_per_day(model: &str) -> u32 {
+    let bare = model.strip_prefix("models/").unwrap_or(model);
+    match bare {
+        "gemini-3.5-flash-lite" | "gemini-3.1-flash-lite" => 500,
+        _ => GEMINI_FREE_PER_DAY,
+    }
+}
 /// The budget a new paid key starts with (the user changes it in the keys panel).
 pub const DEFAULT_BUDGET_USD: f64 = 10.0;
 
@@ -301,6 +313,16 @@ mod tests {
         assert_eq!(parse_model_id(&entry.model_id()), Some((Provider::Anthropic, "claude-opus-5-5", 7)));
         assert_eq!(parse_model_id("gemini-3.8-flash"), None);
         assert_eq!(parse_model_id("deepseek:deepseek-chat#x"), None);
+    }
+
+    #[test]
+    fn free_quota_depends_on_the_model() {
+        assert_eq!(gemini_free_per_day("gemini-3.5-flash-lite"), 500);
+        assert_eq!(gemini_free_per_day("gemini-3.1-flash-lite"), 500);
+        assert_eq!(gemini_free_per_day("models/gemini-3.5-flash-lite"), 500);
+        assert_eq!(gemini_free_per_day("gemini-3.8-flash"), GEMINI_FREE_PER_DAY);
+        assert_eq!(gemini_free_per_day("gemini-4-hydrogen"), GEMINI_FREE_PER_DAY);
+        assert_eq!(gemini_free_per_day("some-future-model"), GEMINI_FREE_PER_DAY);
     }
 
     #[test]
