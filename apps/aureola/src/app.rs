@@ -210,6 +210,8 @@ struct App {
     draft: String,
     key_draft: String,
     focus_composer: bool,
+    /// On the quiet home screen the message box is hidden; typing (or pasting) brings it.
+    typing: bool,
     scroll_to_end: bool,
 
     voice: voice::Options,
@@ -375,6 +377,7 @@ impl App {
             draft: String::new(),
             key_draft: String::new(),
             focus_composer: true,
+            typing: false,
             scroll_to_end: true,
             voice: start.voice,
             dictation: None,
@@ -789,7 +792,10 @@ impl App {
         match action {
             Action::Send => self.send(),
             Action::Stop => self.stop(),
-            Action::NewChat => self.new_conversation(),
+            Action::NewChat => {
+                self.typing = false;
+                self.new_conversation();
+            }
             Action::Approve(approve) => self.answer(approve),
             Action::Reply(answer) => self.reply(answer),
             Action::SaveKey => {
@@ -1733,8 +1739,6 @@ impl App {
 
     fn greeting_body(&mut self, ui: &mut egui::Ui) -> Option<Action> {
         ui.label(RichText::new(text::greeting()).size(26.0).color(PAPER));
-        ui.add_space(8.0);
-        ui.label(RichText::new(text::START_HINT).size(13.5).color(FAINT));
         if let Some(notice) = &self.notice {
             ui.add_space(12.0);
             ui.label(RichText::new(notice.as_str()).size(13.5).color(FAULT));
@@ -1861,7 +1865,33 @@ impl eframe::App for App {
         } else {
             ctx.animate_bool_with_time(Id::unique("aureola-orb-mode"), orb_shown, 0.35)
         };
-        if !orb_shown {
+        // The home screen is only the halo and the greeting: the message box comes once you type.
+        let quiet = self.empty()
+            && !self.typing
+            && !self.needs_key()
+            && !self.offline()
+            && self.draft.is_empty()
+            && self.tray.is_empty()
+            && self.dictation.is_none();
+        if quiet {
+            let typed: String = ui.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::Text(t) | egui::Event::Paste(t) => Some(t.as_str()),
+                        _ => None,
+                    })
+                    .collect()
+            });
+            let dropped = ui.input(|i| !i.raw.hovered_files.is_empty() || !i.raw.dropped_files.is_empty());
+            if !typed.is_empty() || dropped {
+                self.draft.push_str(&typed);
+                self.typing = true;
+                self.focus_composer = true;
+                ctx.request_repaint();
+            }
+        }
+        if !orb_shown && !quiet {
             let opacity = ui.opacity();
             ui.set_opacity(opacity * (1.0 - orb_t));
             actions.extend(self.composer(ui));

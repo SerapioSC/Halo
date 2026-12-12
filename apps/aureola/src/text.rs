@@ -2,9 +2,6 @@
 //! formatting.
 
 pub const PLACEHOLDER: &str = "";
-/// Under the greeting on the home screen.
-pub const START_HINT: &str = "Para começar, diga \"Auréola\" ou só comece a conversar.";
-
 /// The home screen's greeting, by the hour: "Boa noite, Anthony." (the name is Windows' user name,
 /// when it reads as one).
 pub fn greeting() -> String {

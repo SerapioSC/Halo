@@ -83,8 +83,29 @@ impl Intro {
                 Stroke::new(width * spread, GOLD.gamma_multiply(strength * light * fade)),
             );
         }
-        painter.circle_stroke(center, radius, Stroke::new(width, GOLD_HI.gamma_multiply(light * fade)));
+        painter.circle_stroke(center, radius, Stroke::new(width * 1.6, GOLD_HI.gamma_multiply(light * fade)));
+
+        // Two sparks of lightning running along the halo's edge, each with a crackling tail.
+        for k in 0..2 {
+            let head = t * 5.0 + k as f32 * std::f32::consts::PI;
+            let points: Vec<Pos2> = (0..=28)
+                .map(|i| {
+                    let back = i as f32 / 28.0 * 1.3;
+                    let angle = head - back;
+                    let jag = (crackle(i as f32 + k as f32 * 31.0, t) - 0.5) * (4.0 + width * 2.0) * (1.0 - back / 1.6);
+                    center + egui::vec2(angle.cos(), angle.sin()) * (radius + jag)
+                })
+                .collect();
+            let alpha = light * fade;
+            painter.add(Shape::line(points.clone(), Stroke::new(width * 3.0, GOLD.gamma_multiply(0.18 * alpha))));
+            painter.add(Shape::line(points, Stroke::new(width * 0.9, Color32::WHITE.gamma_multiply(0.85 * alpha))));
+        }
     }
+}
+
+/// A flicker between 0 and 1 that changes many times a second, different for each point.
+fn crackle(i: f32, t: f32) -> f32 {
+    ((i * 12.9898 + (t * 30.0).floor() * 78.233).sin() * 43_758.547).fract().abs()
 }
 
 fn ease_out(x: f32) -> f32 {
