@@ -20,7 +20,6 @@ mod alarm;
 mod app;
 mod attachments;
 mod backdrop;
-mod border;
 mod brain;
 mod browser;
 mod changes;

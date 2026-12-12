@@ -249,8 +249,6 @@ struct App {
     glow: f32,
     /// The opening animation (the golden halo that swallows the screen).
     intro: crate::intro::Intro,
-    /// The golden border that pulses with the voice.
-    border: crate::border::Border,
     /// The orb's caption: what it says (a key) and since when (to bring each new one in softly).
     caption: (u64, f64),
     markdown: CommonMarkCache,
@@ -406,7 +404,6 @@ impl App {
             last_frame: Instant::now(),
             glow: 1.0,
             intro: if preview { crate::intro::Intro::none() } else { crate::intro::Intro::new(motion::reduced()) },
-            border: crate::border::Border::default(),
             caption: (0, 0.0),
             markdown: CommonMarkCache::default(),
             round: 0,
@@ -1698,7 +1695,7 @@ impl App {
             let now = ui.input(|i| i.time) as f32;
             let breath = 0.5 + 0.5 * (now * 1.4).sin();
             let ring = rect.width() * 0.5 * 0.6 * (0.35 + 0.65 * motion::ease_out_back((t / 0.75).min(1.0)).max(0.0));
-            for (width, strength) in [(26.0, 0.035), (14.0, 0.06), (7.0, 0.09)] {
+            for (width, strength) in [(24.0, 0.025), (12.0, 0.045), (6.0, 0.07)] {
                 ui.painter().circle_stroke(
                     rect.center(),
                     ring,
@@ -1823,11 +1820,8 @@ impl eframe::App for App {
                 self.listen_hands_free(&ctx, None, true);
             }
         }
-        let voice = match (&self.dictation, &self.speaker) {
-            (Some(dictation), _) => dictation.shown_level(),
-            (None, Some(speaker)) => speaker.level(),
-            (None, None) => 0.0,
-        };
+        // Only her voice moves the halo; yours leaves it still.
+        let voice = self.speaker.as_ref().map_or(0.0, |speaker| speaker.level());
         self.orb.hear(voice, dt);
         self.orb.step(phase, dt, motion::reduced());
 
@@ -1902,11 +1896,6 @@ impl eframe::App for App {
             actions.extend(self.side(ui, window, false));
         }
         Self::resize_edges(ui, window);
-        let maximized = ctx.input(|i| i.viewport().maximized == Some(true) || i.viewport().fullscreen == Some(true));
-        let busy = matches!(phase, Phase::Thinking | Phase::Writing | Phase::Acting);
-        if self.border.paint(&ctx, window, voice, busy, dt, maximized) {
-            ctx.request_repaint();
-        }
         if self.phone_open {
             crate::phone::panel::show(&ctx, &self.phone, &mut self.phone_open);
         }

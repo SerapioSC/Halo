@@ -49,7 +49,7 @@ impl Phase {
 
     fn look(self) -> Look {
         // Gold: the halo's light.
-        const GOLD: [f32; 3] = [0.89, 0.74, 0.44];
+        const GOLD: [f32; 3] = [0.86, 0.66, 0.33];
         let (color, energy, rings, pulse, breath, dim, speed) = match self {
             Self::Idle => (GOLD, 0.12, 0.18, 0.0, 1.0, 0.0, 0.45),
             Self::Thinking => (GOLD, 0.75, 1.0, 0.0, 0.4, 0.0, 1.3),
@@ -93,7 +93,7 @@ pub struct Orb {
     program: Option<Arc<Mutex<Program>>>,
     now: Look,
     time: f32,
-    /// How loud you are while dictating (0 when not): the orb swells and churns with your voice.
+    /// How loud Auréola is while she speaks (0 when not): the halo swells a little with it.
     voice: f32,
 }
 
@@ -117,7 +117,7 @@ impl Orb {
         self.time += dt * self.now.speed * if reduced_motion { 0.25 } else { 1.0 };
     }
 
-    /// Follows your voice while dictating (`level` 0 to 1; 0 when the microphone is off).
+    /// Follows Auréola's voice while she speaks (`level` 0 to 1; 0 when she is quiet).
     pub fn hear(&mut self, level: f32, dt: f32) {
         let k = 1.0 - (-dt.min(0.1) * 14.0).exp();
         self.voice += (level.clamp(0.0, 1.0) - self.voice) * k;
@@ -139,16 +139,13 @@ impl Orb {
                 (c[2] * 255.0) as u8,
                 alpha,
             );
-            painter.circle_filled(rect.center(), rect.width() * 0.25, color);
+            painter.circle_stroke(rect.center(), rect.width() * 0.3, egui::Stroke::new(rect.width() * 0.03, color));
             return;
         };
         let program = program.clone();
-        let (mut look, time) = (self.now, self.time);
-        if self.voice > 0.01 {
-            look.energy = (look.energy + 0.85 * self.voice).min(1.0);
-            look.pulse = (look.pulse + 0.7 * self.voice).min(1.0);
-            look.rings = (look.rings + 0.4 * self.voice).min(1.0);
-        }
+        let (look, time) = (self.now, self.time);
+        // While Auréola speaks, the halo swells a little and comes back with her voice.
+        let rect = Rect::from_center_size(rect.center(), rect.size() * (1.0 + 0.05 * self.voice));
         let callback = egui_glow::CallbackFn::new(move |info, painter| {
             if let Ok(program) = program.lock() {
                 program.draw(painter.gl(), &info, look, time, fade);
@@ -205,32 +202,25 @@ float ring(vec2 p, float r, float tilt, float turn, float width) {
 void main() {
   vec2 uv = (gl_FragCoord.xy - uOrigin - 0.5 * uRes) / (0.5 * min(uRes.x, uRes.y));
   float t = uTime;
-  // Just the halo: a thick ring of light with nothing inside, like the icon.
-  float R = 0.6 * (1.0 + uBreath * 0.03 * sin(t * 1.7));
+  // Just the halo: a ring of gold with nothing inside, like the icon.
+  float R = 0.6 * (1.0 + uBreath * 0.02 * sin(t * 1.7));
   float d = length(uv);
   float off = abs(d - R);
   float ang = atan(uv.y, uv.x);
-  // Light that runs around the ring, quicker at work.
-  float a = ang - t * (0.2 + 0.9 * uEnergy);
-  float n = fbm(vec2(cos(a), sin(a)) * 1.8 + vec2(t * 0.11, -t * 0.07));
-  float shimmer = 0.7 + 0.6 * n;
-  float w = 0.045 + 0.03 * uEnergy;
-  vec3 col = uColor * exp(-(off * off) / (w * w)) * 0.55 * shimmer;
-  col += mix(uColor, vec3(1.0), 0.4) * smoothstep(0.028, 0.004, off) * (0.7 + 0.3 * shimmer);
-  col += uColor * exp(-off * (9.0 - 4.0 * uEnergy)) * (0.14 + 0.22 * uEnergy);
-
-  // Two sparks of lightning chase each other along the ring's edge, each with a crackling tail.
-  for (int k = 0; k < 2; k++) {
-    float head = t * (1.6 + 1.4 * uEnergy) + float(k) * 3.14159;
-    float behind = mod(head - ang, 6.28318);
-    float tail = exp(-behind * 2.2);
-    if (tail > 0.003) {
-      float jag = (noise(vec2(ang * 18.0 + float(k) * 7.0, t * 24.0)) - 0.5) * 0.055 * (0.4 + tail);
-      float bolt = smoothstep(0.012, 0.0, abs(d - R - jag));
-      col += mix(uColor, vec3(1.0), 0.7) * bolt * tail * 1.4;
-      col += uColor * exp(-abs(d - R) * 16.0) * tail * 0.35;
-    }
-  }
+  // Metal: the gold is darker on one side and catches the light on the other (top left), with a
+  // slow sheen that walks around it.
+  float side = 0.5 + 0.5 * cos(ang - 2.2);
+  float sheen = pow(max(0.0, cos(ang - t * (0.35 + 0.8 * uEnergy))), 24.0);
+  vec3 dark = uColor * vec3(0.62, 0.5, 0.34);
+  vec3 bright = mix(uColor, vec3(1.0, 0.96, 0.84), 0.45);
+  vec3 metal = mix(dark, uColor, side) + bright * (0.55 * pow(side, 6.0) + 0.5 * sheen);
+  // The band itself, a little lighter on its outer edge, like a rounded rim.
+  float band = smoothstep(0.034, 0.018, off);
+  float rim = smoothstep(0.012, 0.0, abs(d - R - 0.012));
+  vec3 col = metal * band + bright * rim * 0.35 * band;
+  // A soft glow: outside, and a little inside.
+  col += uColor * exp(-max(d - R, 0.0) * 11.0) * (1.0 - band) * step(R, d) * (0.16 + 0.16 * uEnergy);
+  col += uColor * exp(-max(R - d, 0.0) * 7.0) * (1.0 - band) * step(d, R) * (0.12 + 0.1 * uEnergy);
 
   // At work, a fainter second ring.
   col += uColor * ring(uv, R * 1.22, 1.0, 0.0, 0.01) * uRings * 0.3;

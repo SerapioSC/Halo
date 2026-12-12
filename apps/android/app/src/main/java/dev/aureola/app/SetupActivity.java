@@ -46,7 +46,7 @@ public class SetupActivity extends Activity {
     private static final int SURFACE = Color.parseColor("#171B22");
     private static final int PAPER = Color.parseColor("#EEF2F7");
     private static final int MIST = Color.parseColor("#9AA4B2");
-    private static final int CYAN = Color.parseColor("#E2BC70");
+    private static final int CYAN = Color.parseColor("#D6AA5C");
     private static final int GOOD = Color.parseColor("#4ADE80");
 
     private final Handler main = new Handler(Looper.getMainLooper());

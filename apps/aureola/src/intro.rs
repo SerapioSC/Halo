@@ -1,7 +1,8 @@
-//! The opening, kept quiet: the window starts as a plain graphite page; a thin golden halo lights up
-//! in the middle, then comes toward the user, growing until it passes the edges, and the app shows
-//! through its middle. About 1.7 s; a click or a key skips it, and with Windows' animation effects
-//! off it is a short fade.
+//! The opening, in one motion with no pause: the window starts as a plain graphite page; a small golden
+//! halo appears in the middle and works like a loader (a bright arc runs around it while it grows a
+//! little), then, without stopping, it opens out past the edges and the app shows through its
+//! middle. About 1.6 s; a click or a key skips it, and with Windows' animation effects off it is a
+//! short fade.
 
 use std::f32::consts::TAU;
 use std::time::Instant;
@@ -10,11 +11,10 @@ use eframe::egui::{self, Color32, Id, LayerId, Mesh, Order, Pos2, Rect, Shape, S
 
 use crate::theme::{BG, GOLD, GOLD_HI};
 
-/// The times of each part, in seconds from the start.
-const LIGHT_UP: f32 = 0.35;
-const RUSH_FROM: f32 = 0.85;
-const RUSH_TO: f32 = 1.5;
-const END: f32 = 1.7;
+/// When the halo starts opening out, and when it has passed the edges, in seconds.
+const OPEN_FROM: f32 = 0.85;
+const OPEN_TO: f32 = 1.45;
+const END: f32 = 1.6;
 /// The short fade instead, with animation effects off.
 const REDUCED_END: f32 = 0.35;
 const SEGMENTS: usize = 120;
@@ -54,58 +54,45 @@ impl Intro {
             return;
         }
         let center = window.center();
-        // The farthest corner: once the halo is past it, the screen is swallowed.
+        // The farthest corner: once the halo is past it, the page is gone.
         let far = window.width().hypot(window.height()) * 0.5 + 40.0;
-        let small = window.width().min(window.height()) * 0.11;
+        let small = window.width().min(window.height()) * 0.1;
 
-        // The halo's radius: born small, then rushing out (faster and faster, like something coming at
-        // you).
-        let radius = if t < RUSH_FROM {
-            let born = ease_out((t / LIGHT_UP).min(1.0));
-            small * (0.6 + 0.4 * born)
+        // The radius never stops: it grows slowly while loading, then faster and faster outward.
+        let loading = small * (0.7 + 0.45 * ease_out((t / OPEN_FROM).min(1.0)));
+        let radius = if t < OPEN_FROM {
+            loading
         } else {
-            let p = ((t - RUSH_FROM) / (RUSH_TO - RUSH_FROM)).clamp(0.0, 1.0);
-            small * (far / small).powf(p * p)
+            let p = ((t - OPEN_FROM) / (OPEN_TO - OPEN_FROM)).clamp(0.0, 1.0);
+            let start = small * 1.15;
+            start * (far / start).powf(p * p)
         };
-        let light = (t / LIGHT_UP).min(1.0);
+        let light = ease_out((t / 0.25).min(1.0));
+        let fade = if t > OPEN_TO { 1.0 - (t - OPEN_TO) / (END - OPEN_TO) } else { 1.0 };
 
-        // The page everywhere outside the halo (the app shows inside it once it rushes).
-        let hole = if t < RUSH_FROM { 0.0 } else { radius };
+        // The page everywhere outside the halo (the app shows inside it once it opens out).
+        let hole = if t < OPEN_FROM { 0.0 } else { radius };
         painter.add(Shape::mesh(outside(center, hole, far * 1.5)));
 
-        // The halo: a bright core line with a soft glow around it, thicker as it comes closer.
-        let width = 1.5 + radius * 0.012;
-        let fade = if t > RUSH_TO { 1.0 - (t - RUSH_TO) / (END - RUSH_TO) } else { 1.0 };
-        for (spread, strength) in [(9.0, 0.05), (4.5, 0.12), (2.2, 0.3)] {
-            painter.circle_stroke(
-                center,
-                radius,
-                Stroke::new(width * spread, GOLD.gamma_multiply(strength * light * fade)),
-            );
+        // The halo: a gold line with a soft glow around it.
+        let width = 2.0 + radius * 0.012;
+        let alpha = light * fade;
+        for (spread, strength) in [(5.0, 0.05), (2.5, 0.14)] {
+            painter.circle_stroke(center, radius, Stroke::new(width * spread, GOLD.gamma_multiply(strength * alpha)));
         }
-        painter.circle_stroke(center, radius, Stroke::new(width * 1.6, GOLD_HI.gamma_multiply(light * fade)));
+        painter.circle_stroke(center, radius, Stroke::new(width, GOLD.gamma_multiply(alpha)));
 
-        // Two sparks of lightning running along the halo's edge, each with a crackling tail.
-        for k in 0..2 {
-            let head = t * 5.0 + k as f32 * std::f32::consts::PI;
-            let points: Vec<Pos2> = (0..=28)
-                .map(|i| {
-                    let back = i as f32 / 28.0 * 1.3;
-                    let angle = head - back;
-                    let jag = (crackle(i as f32 + k as f32 * 31.0, t) - 0.5) * (4.0 + width * 2.0) * (1.0 - back / 1.6);
-                    center + egui::vec2(angle.cos(), angle.sin()) * (radius + jag)
-                })
-                .collect();
-            let alpha = light * fade;
-            painter.add(Shape::line(points.clone(), Stroke::new(width * 3.0, GOLD.gamma_multiply(0.18 * alpha))));
-            painter.add(Shape::line(points, Stroke::new(width * 0.9, Color32::WHITE.gamma_multiply(0.85 * alpha))));
-        }
+        // The loader: a brighter arc running around the halo, a little longer as it goes.
+        let head = t * 7.0;
+        let length = 0.9 + 0.6 * (t / OPEN_TO).min(1.0);
+        let arc: Vec<Pos2> = (0..=32)
+            .map(|i| {
+                let angle = head - i as f32 / 32.0 * length;
+                center + egui::vec2(angle.cos(), angle.sin()) * radius
+            })
+            .collect();
+        painter.add(Shape::line(arc, Stroke::new(width * 1.2, GOLD_HI.gamma_multiply(alpha))));
     }
-}
-
-/// A flicker between 0 and 1 that changes many times a second, different for each point.
-fn crackle(i: f32, t: f32) -> f32 {
-    ((i * 12.9898 + (t * 30.0).floor() * 78.233).sin() * 43_758.547).fract().abs()
 }
 
 fn ease_out(x: f32) -> f32 {

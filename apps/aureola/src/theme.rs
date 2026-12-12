@@ -21,9 +21,9 @@ pub const LINE: Color32 = Color32::from_rgb(42, 47, 57);
 pub const PAPER: Color32 = Color32::from_rgb(236, 239, 243);
 pub const MIST: Color32 = Color32::from_rgb(152, 160, 174);
 pub const FAINT: Color32 = Color32::from_rgb(100, 108, 122);
-pub const GOLD: Color32 = Color32::from_rgb(226, 188, 112);
+pub const GOLD: Color32 = Color32::from_rgb(214, 170, 92);
 /// A lighter gold, for the border's peak while the user speaks.
-pub const GOLD_HI: Color32 = Color32::from_rgb(246, 222, 166);
+pub const GOLD_HI: Color32 = Color32::from_rgb(244, 214, 150);
 pub const AMBER: Color32 = Color32::from_rgb(255, 150, 82);
 pub const FAULT: Color32 = Color32::from_rgb(255, 107, 120);
 /// Lines added to a file.

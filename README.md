@@ -35,10 +35,11 @@ separate hotkeys, separate exes.
 - **Volume by time of day.** "Põe o volume no máximo aí" means 100% by day, but at night Auréola picks a quieter
   level (85 at 19h, 75 at 20h, 65 at 21h, 50 at 22h, 35 late at night). Every "volume 30" you say is learned for that
   hour: after twice, "no máximo" at that hour gives your level. Kept in `habits.json`.
-- **A new face, kept minimal.** Halo's graphite with a soft gold accent used sparingly. The orb and the icon are
-  just a golden halo, a ring with nothing inside. While a voice is heard, a hairline of gold lights the window's
-  edge and fades away after. Opening the app, a thin halo lights up in the middle, comes toward you past the edges,
-  and the app shows through it (about 1.7 s).
+- **A new face, kept minimal.** Halo's graphite with a soft gold accent used sparingly. The home screen is only
+  a metallic gold halo (a ring with nothing inside) and "Boa noite, Anthony." under it, with the main buttons in a
+  row at the top (new chat, chats, browser, code editor); the message box comes when you start typing. The halo
+  swells a little with Auréola's voice while she speaks. Opening the app, a small halo spins like a loader and,
+  without stopping, opens out past the edges to show the app (about 1.6 s).
   A click skips it; with Windows' animation effects off it is a short fade.
 - **Hotkey:** Alt+Shift+Space (Halo keeps Alt+Space). Wake word: "Auréola".
 
