@@ -76,7 +76,7 @@ impl Intro {
         // The halo: a bright core line with a soft glow around it, thicker as it comes closer.
         let width = 1.5 + radius * 0.012;
         let fade = if t > RUSH_TO { 1.0 - (t - RUSH_TO) / (END - RUSH_TO) } else { 1.0 };
-        for (spread, strength) in [(6.0, 0.05), (3.0, 0.12), (1.6, 0.3)] {
+        for (spread, strength) in [(9.0, 0.05), (4.5, 0.12), (2.2, 0.3)] {
             painter.circle_stroke(
                 center,
                 radius,

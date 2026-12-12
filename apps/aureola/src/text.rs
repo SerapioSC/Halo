@@ -1,9 +1,40 @@
 //! Every word the window shows, in one place (Brazilian Portuguese for now), plus number
 //! formatting.
 
-pub const PLACEHOLDER: &str = "Pergunte ou peça algo";
-pub const GREETING: &str = "E aí! Bora fazer o quê hoje?";
-pub const HINT_HOTKEY: &str = "pega a Auréola de volta de qualquer lugar.";
+pub const PLACEHOLDER: &str = "";
+/// Under the greeting on the home screen.
+pub const START_HINT: &str = "Para começar, diga \"Auréola\" ou só comece a conversar.";
+
+/// The home screen's greeting, by the hour: "Boa noite, Anthony." (the name is Windows' user name,
+/// when it reads as one).
+pub fn greeting() -> String {
+    let secs = aureola_core::time::unix_secs(std::time::SystemTime::now()) + aureola_core::time::local_offset_secs();
+    let hour = secs.rem_euclid(86_400) / 3600;
+    let part = match hour {
+        5..=11 => "Bom dia",
+        12..=17 => "Boa tarde",
+        _ => "Boa noite",
+    };
+    match first_name(&std::env::var("USERNAME").unwrap_or_default()) {
+        Some(name) => format!("{part}, {name}."),
+        None => format!("{part}."),
+    }
+}
+
+/// "anthony" or "Anthony.Serapio" is "Anthony"; "Admin", "user01" or "" is none.
+fn first_name(user: &str) -> Option<String> {
+    let first: String = user.split(['.', ' ', '_', '-']).next()?.to_string();
+    let generic = ["admin", "administrador", "administrator", "user", "usuario", "usuário", "pc", "dono", "aluno"];
+    if first.chars().count() < 2
+        || !first.chars().all(char::is_alphabetic)
+        || generic.contains(&first.to_lowercase().as_str())
+    {
+        return None;
+    }
+    let mut letters = first.chars();
+    let head = letters.next()?.to_uppercase().collect::<String>();
+    Some(head + &letters.as_str().to_lowercase())
+}
 pub const THINKING: &str = "Pensando…";
 /// Under an answer done on the PC alone ("volume 30"): no model, no request.
 pub const INSTANT: &str = "Instantâneo, sem gastar cota";
@@ -17,6 +48,9 @@ pub const SEND: &str = "Enviar";
 pub const STOP: &str = "Parar";
 pub const STOP_HINT: &str = "Parar (Ctrl+.)";
 pub const NEW_CHAT_HINT: &str = "Nova conversa (Ctrl+N)";
+pub const CODE_HINT: &str = "Abrir o editor de código";
+/// What the code button asks for.
+pub const CODE_ASK: &str = "Abre o VS Code";
 pub const SEND_HINT: &str = "Enviar (Enter). Shift+Enter quebra a linha.";
 
 // Dictation (the microphone button).
@@ -232,26 +266,6 @@ pub const COPY: &str = "Copiar";
 pub const COPIED: &str = "Copiado";
 pub const ASK_AGAIN: &str = "Pedir de novo";
 
-/// Things to try on the greeting screen: an icon, the chip's words, what it sends.
-pub const SUGGESTIONS: &[(char, &str, &str)] = &[
-    (
-        crate::theme::glyph::FOLDER,
-        "Organizar Downloads",
-        "Dá uma olhada na minha pasta Downloads e me sugere como organizar.",
-    ),
-    (
-        crate::theme::glyph::GLOBE,
-        "Pesquisar na web",
-        "Pesquisa as notícias de tecnologia de hoje e me resume em 5 tópicos.",
-    ),
-    (
-        crate::theme::glyph::CODE,
-        "Criar um app",
-        "Cria um joguinho simples em HTML numa pasta nova e abre ele no teu navegador.",
-    ),
-    (crate::theme::glyph::WINDOW, "O que está aberto?", "Quais janelas estão abertas agora no meu PC?"),
-];
-
 pub const SHOW_CHANGES: &str = "Ver alterações";
 pub const HIDE_CHANGES: &str = "Esconder";
 
@@ -360,6 +374,15 @@ pub fn tool_name(tool: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_greeting_takes_a_name_only_when_it_reads_as_one() {
+        assert_eq!(first_name("anthony"), Some("Anthony".to_string()));
+        assert_eq!(first_name("Anthony.Serapio"), Some("Anthony".to_string()));
+        assert_eq!(first_name("Admin"), None);
+        assert_eq!(first_name("user01"), None);
+        assert_eq!(first_name(""), None);
+    }
 
     #[test]
     fn a_wait_that_is_over_says_so() {

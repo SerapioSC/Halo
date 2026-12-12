@@ -193,8 +193,6 @@ struct App {
     watcher: Watcher,
     /// Set by the emergency stop hotkey (on its own thread).
     stop_requested: Arc<AtomicBool>,
-    /// The front/minimize hotkey as people read it ("Alt+Espaço").
-    hotkey_label: Option<String>,
     /// The chat is shown; without it only the orb is, and you talk with Aureola by voice.
     chat_open: bool,
     /// The floating mini-orb is showing and this window is minimized.
@@ -284,9 +282,7 @@ impl App {
         let tray = crate::attachments::Tray::new(&data_dir);
         // The side opens by itself only where it has room (a narrow window would be covered).
         let width = saved.size.map_or(DEFAULT_SIZE[0], |[w, _]| w);
-        let sidebar_open = saved.sidebar.unwrap_or(true) && (width >= sidebar::DOCK_FROM || saved.maximized);
-        let hotkey_label =
-            start.keys.window.as_ref().map(|key| aureola_core::hotkey::format(key).replace("Space", "Espaço"));
+        let sidebar_open = saved.sidebar.unwrap_or(false) && (width >= sidebar::DOCK_FROM || saved.maximized);
         if let Some(hwnd) = hwnd {
             window::style(
                 hwnd,
@@ -368,7 +364,6 @@ impl App {
             saved,
             watcher: Watcher::new(),
             stop_requested,
-            hotkey_label,
             connected: false,
             connecting: true,
             offline_reason: None,
@@ -1163,21 +1158,33 @@ impl App {
                 let controls_left = bar.right() - 3.0 * CONTROL;
                 let chat_right = self.browser.left().map_or(controls_left, |left| left.min(controls_left));
 
-                // The conversations' side: open or close it.
-                let side_rect = Rect::from_center_size(pos2(bar.left() + 24.0, cy), Vec2::splat(32.0));
+                // The main buttons, in a row in the middle of the conversation's part: a new
+                // conversation, the conversations, the browser, the code editor.
+                let open = self.browser.is_open();
                 let (side_glyph, side_hint) = if self.sidebar_open {
                     (glyph::SIDE_CLOSE, text::SIDE_HIDE)
                 } else {
                     (glyph::SIDE_OPEN, text::SIDE_SHOW)
                 };
-                if theme::icon_button_at(ui, side_rect, Id::unique("side-toggle"), side_glyph, side_hint, false)
-                    .clicked()
-                {
-                    action = Some(Action::Sidebar);
+                let buttons = [
+                    (glyph::ADD, text::NEW_CHAT_HINT, false, Action::NewChat),
+                    (side_glyph, side_hint, self.sidebar_open, Action::Sidebar),
+                    (glyph::GLOBE, if open { text::BROWSER_HIDE } else { text::BROWSER_SHOW }, open, Action::Browser),
+                    (glyph::CODE, text::CODE_HINT, false, Action::Ask(text::CODE_ASK.to_string())),
+                ];
+                let (size, gap) = (34.0, 6.0);
+                let row = buttons.len() as f32 * size + (buttons.len() - 1) as f32 * gap;
+                let mut bx = (bar.left() + chat_right) / 2.0 - row / 2.0;
+                for (i, (icon, hint, on, picked)) in buttons.into_iter().enumerate() {
+                    let rect = Rect::from_min_size(pos2(bx, cy - size / 2.0), Vec2::splat(size));
+                    if theme::icon_button_at(ui, rect, Id::unique(("top-button", i)), icon, hint, on).clicked() {
+                        action = Some(picked);
+                    }
+                    bx += size + gap;
                 }
 
                 // Aureola: the small orb (unless the big one is in the middle), the name.
-                let mut x = side_rect.right() + 8.0;
+                let mut x = bar.left() + 14.0;
                 if !hero {
                     let orb = Rect::from_center_size(pos2(x + 11.0, cy), Vec2::splat(24.0));
                     self.orb.paint(&painter, orb);
@@ -1192,19 +1199,6 @@ impl App {
                     right -= width + 2.0;
                     rect
                 };
-                if !self.empty()
-                    && theme::icon_button_at(
-                        ui,
-                        slot(32.0),
-                        Id::unique("new-chat"),
-                        glyph::ADD,
-                        text::NEW_CHAT_HINT,
-                        false,
-                    )
-                    .clicked()
-                {
-                    action = Some(Action::NewChat);
-                }
                 let chat_hint = if self.chat_open { text::CHAT_HIDE } else { text::CHAT_SHOW };
                 if theme::icon_button_at(
                     ui,
@@ -1254,13 +1248,6 @@ impl App {
                 self.orb.paint(&painter, Rect::from_center_size(mini_rect.center(), Vec2::splat(22.0)));
                 if mini_response.on_hover_text(text::MINI_HINT).on_hover_cursor(CursorIcon::PointingHand).clicked() {
                     action = Some(Action::ToggleMini);
-                }
-                let open = self.browser.is_open();
-                let globe = if open { text::BROWSER_HIDE } else { text::BROWSER_SHOW };
-                if theme::icon_button_at(ui, slot(32.0), Id::unique("browser-toggle"), glyph::GLOBE, globe, open)
-                    .clicked()
-                {
-                    action = Some(Action::Browser);
                 }
                 if self.watcher.newer() {
                     let label = painter.layout_no_wrap(text::UPDATE.into(), theme::semibold(12.5), BG);
@@ -1700,13 +1687,25 @@ impl App {
         let t = motion::since_first_seen(ui, Id::unique(("aureola-hero", self.round)), 1.3);
         ui.vertical_centered(|ui| {
             ui.set_max_width((ui.available_width() - 2.0 * SIDE).min(420.0));
-            let (rect, _) = ui.allocate_exact_size(Vec2::splat(150.0), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(240.0), Sense::hover());
+            // A soft glow that breathes around the halo (the ring is at 0.6 of the orb's half size).
+            let now = ui.input(|i| i.time) as f32;
+            let breath = 0.5 + 0.5 * (now * 1.4).sin();
+            let ring = rect.width() * 0.5 * 0.6 * (0.35 + 0.65 * motion::ease_out_back((t / 0.75).min(1.0)).max(0.0));
+            for (width, strength) in [(26.0, 0.035), (14.0, 0.06), (7.0, 0.09)] {
+                ui.painter().circle_stroke(
+                    rect.center(),
+                    ring,
+                    Stroke::new(width, GOLD.gamma_multiply(strength * (0.6 + 0.4 * breath))),
+                );
+            }
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
             if t < 1.0 {
                 // Two rings of light go out from the middle, one after the other.
                 for (delay, width) in [(0.0, 2.0), (0.18, 1.2)] {
                     let k = ((t - delay) / 0.7).clamp(0.0, 1.0);
                     if k > 0.0 && k < 1.0 {
-                        let radius = 20.0 + motion::ease_out(k) * 150.0;
+                        let radius = 30.0 + motion::ease_out(k) * 200.0;
                         let fade = (1.0 - k).powi(2);
                         ui.painter().circle_stroke(
                             rect.center(),
@@ -1733,51 +1732,14 @@ impl App {
     }
 
     fn greeting_body(&mut self, ui: &mut egui::Ui) -> Option<Action> {
-        let mut action = None;
-        ui.label(RichText::new(text::GREETING).size(22.0).color(PAPER));
-        if let Some(label) = &self.hotkey_label {
-            ui.add_space(6.0);
-            ui.label(RichText::new(format!("{label} {}", text::HINT_HOTKEY)).size(12.5).color(FAINT));
-        }
-        // A few things to try, as chips: a click sends it.
-        ui.add_space(18.0);
-        let enabled = !self.needs_key() && !self.offline();
-        // As many chips per line as fit, each line centered.
-        let gap = 8.0;
-        let room = ui.available_width();
-        let mut lines: Vec<(f32, Vec<usize>)> = Vec::new();
-        for (i, (_, label, _)) in text::SUGGESTIONS.iter().enumerate() {
-            let width = chip_width(ui, label);
-            match lines.last_mut() {
-                Some((used, items)) if *used + gap + width <= room => {
-                    *used += gap + width;
-                    items.push(i);
-                }
-                _ => lines.push((width, vec![i])),
-            }
-        }
-        for (used, items) in lines {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                // The space counts as an item: the gap after it is taken off.
-                let left = (room - used) / 2.0 - gap;
-                if left > 0.0 {
-                    ui.add_space(left);
-                }
-                for i in items {
-                    let (icon, label, ask) = text::SUGGESTIONS[i];
-                    if suggestion_chip(ui, icon, label, enabled).clicked() {
-                        action = Some(Action::Ask(ask.to_string()));
-                    }
-                }
-            });
-            ui.add_space(4.0);
-        }
+        ui.label(RichText::new(text::greeting()).size(26.0).color(PAPER));
+        ui.add_space(8.0);
+        ui.label(RichText::new(text::START_HINT).size(13.5).color(FAINT));
         if let Some(notice) = &self.notice {
             ui.add_space(12.0);
             ui.label(RichText::new(notice.as_str()).size(13.5).color(FAULT));
         }
-        action
+        None
     }
 
     fn offline_body(&mut self, ui: &mut egui::Ui) {
@@ -2380,37 +2342,6 @@ fn column<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         .inner
     })
     .inner
-}
-
-fn chip_width(ui: &egui::Ui, label: &str) -> f32 {
-    ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(13.0), PAPER).size().x + 44.0
-}
-
-/// A suggestion on the greeting screen: an icon and a few words, in a rounded chip.
-fn suggestion_chip(ui: &mut egui::Ui, icon: char, label: &str, enabled: bool) -> egui::Response {
-    let font = FontId::proportional(13.0);
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font, PAPER);
-    let size = vec2(chip_width(ui, label), 32.0);
-    let (rect, response) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
-    let hovered = enabled && response.hovered();
-    let painter = ui.painter();
-    painter.rect(
-        rect,
-        CornerRadius::same(16),
-        if hovered { SURFACE_HI } else { SURFACE },
-        Stroke::new(1.0, if hovered { GOLD.gamma_multiply(0.5) } else { LINE }),
-        egui::StrokeKind::Inside,
-    );
-    theme::paint_glyph(
-        painter,
-        pos2(rect.left() + 18.0, rect.center().y),
-        icon,
-        12.0,
-        if hovered { GOLD } else { MIST },
-    );
-    let ink = if hovered { PAPER } else { MIST };
-    painter.galley(pos2(rect.left() + 32.0, rect.center().y - galley.size().y / 2.0), galley, ink);
-    response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 /// Under a finished answer: copy it, or ask the same again.
