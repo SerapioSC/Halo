@@ -1,5 +1,5 @@
-//! Behind the conversation: three large, soft lights of gold and ember that drift slowly over the
-//! black, like candlelight seen through frosted glass. They glow a little more while Aureola works, listens or speaks.
+//! Behind the conversation: three large, soft lights that drift slowly, like light seen through
+//! frosted glass: mostly slate, a little warm gold. They glow a little more while Aureola works, listens or speaks.
 //!
 //! Cheap on purpose: three meshes of a few hundred triangles, no textures, no shaders. With
 //! Windows' animation effects off they stand still.
@@ -21,28 +21,28 @@ struct Light {
 const LIGHTS: [Light; 3] = [
     // Aureola's gold, high on the left.
     Light {
-        rgb: [240, 190, 80],
-        alpha: 0.10,
+        rgb: [226, 188, 112],
+        alpha: 0.06,
         size: 0.62,
         home: [0.22, 0.24],
         reach: [0.14, 0.12],
         speed: [0.11, 0.083],
         offset: 0.0,
     },
-    // A deep ember, low on the right.
+    // A deep slate blue, low on the right.
     Light {
-        rgb: [170, 96, 30],
-        alpha: 0.09,
+        rgb: [52, 70, 120],
+        alpha: 0.12,
         size: 0.72,
         home: [0.8, 0.72],
         reach: [0.12, 0.14],
         speed: [0.071, 0.097],
         offset: 2.1,
     },
-    // A touch of pale gold that wanders across the bottom.
+    // A touch of grey violet that wanders across the bottom.
     Light {
-        rgb: [255, 226, 150],
-        alpha: 0.06,
+        rgb: [96, 92, 140],
+        alpha: 0.07,
         size: 0.5,
         home: [0.5, 1.0],
         reach: [0.3, 0.08],

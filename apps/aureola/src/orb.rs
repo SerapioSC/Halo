@@ -49,13 +49,13 @@ impl Phase {
 
     fn look(self) -> Look {
         // Gold: the halo's light.
-        const GOLD: [f32; 3] = [0.95, 0.76, 0.34];
+        const GOLD: [f32; 3] = [0.89, 0.74, 0.44];
         let (color, energy, rings, pulse, breath, dim, speed) = match self {
             Self::Idle => (GOLD, 0.12, 0.18, 0.0, 1.0, 0.0, 0.45),
             Self::Thinking => (GOLD, 0.75, 1.0, 0.0, 0.4, 0.0, 1.3),
             Self::Writing => (GOLD, 0.55, 0.45, 0.0, 0.6, 0.0, 1.0),
-            Self::Acting => ([1.0, 0.87, 0.52], 1.0, 0.55, 1.0, 0.3, 0.0, 1.4),
-            Self::Approval => ([1.0, 0.52, 0.22], 0.45, 0.2, 0.55, 2.2, 0.0, 0.8),
+            Self::Acting => ([0.98, 0.86, 0.6], 1.0, 0.55, 1.0, 0.3, 0.0, 1.4),
+            Self::Approval => ([1.0, 0.59, 0.32], 0.45, 0.2, 0.55, 2.2, 0.0, 0.8),
             Self::Error => ([1.0, 0.42, 0.47], 0.35, 0.0, 0.0, 0.6, 0.0, 0.6),
             Self::Offline => ([0.55, 0.64, 0.72], 0.04, 0.0, 0.0, 0.3, 1.0, 0.2),
         };
@@ -205,37 +205,28 @@ float ring(vec2 p, float r, float tilt, float turn, float width) {
 void main() {
   vec2 uv = (gl_FragCoord.xy - uOrigin - 0.5 * uRes) / (0.5 * min(uRes.x, uRes.y));
   float t = uTime;
-  float R = 0.5 * (1.0 + uBreath * 0.035 * sin(t * 1.7));
+  // Just the halo: a ring of light with nothing inside, like the icon.
+  float R = 0.6 * (1.0 + uBreath * 0.03 * sin(t * 1.7));
   float d = length(uv);
-  float inside = smoothstep(R, R - 0.02, d);
+  float off = abs(d - R);
+  // Light that runs around the ring, quicker at work.
+  float a = atan(uv.y, uv.x) - t * (0.2 + 0.9 * uEnergy);
+  float n = fbm(vec2(cos(a), sin(a)) * 1.8 + vec2(t * 0.11, -t * 0.07));
+  float shimmer = 0.7 + 0.6 * n;
+  float w = 0.03 + 0.03 * uEnergy;
+  vec3 col = uColor * exp(-(off * off) / (w * w)) * 0.5 * shimmer;
+  col += mix(uColor, vec3(1.0), 0.4) * smoothstep(0.014, 0.0, off) * (0.65 + 0.35 * shimmer);
+  col += uColor * exp(-off * (10.0 - 4.0 * uEnergy)) * (0.12 + 0.22 * uEnergy);
 
-  vec2 sp = uv / R;
-  float z = sqrt(max(0.0, 1.0 - dot(sp, sp)));
-  float drift = 0.35 + uEnergy;
-  vec2 flow = sp * 1.5 + vec2(t * 0.09, -t * 0.06) * drift;
-  float n = fbm(flow + 1.6 * fbm(flow * 1.4 + t * 0.12 * drift));
-  float rim = pow(1.0 - z, 2.4);
-
-  vec3 col = mix(uColor * 0.08, uColor, clamp(n * 0.6 + rim * 0.95, 0.0, 1.0));
-  col += vec3(1.0) * pow(n, 4.0) * (0.25 + 0.45 * uEnergy);
-  col *= inside;
-  col += uColor * exp(-d * d * 20.0) * (0.35 + 0.45 * uEnergy);
-  col += uColor * exp(-max(d - R, 0.0) * 8.0) * (1.0 - inside) * (0.28 + 0.3 * uEnergy);
-
-  float rings = ring(uv, R * 1.34, 0.3, t * 0.55, 0.016) + 0.7 * ring(uv, R * 1.52, 0.2, 1.3 - t * 0.4, 0.013);
-  col += uColor * rings * uRings * (1.0 - 0.55 * inside);
-
-  // The halo itself: a thin crown of light around the sphere, always there, brighter at work.
-  float halo = ring(uv, R * 1.17, 1.0, 0.0, 0.014);
-  col += mix(uColor, vec3(1.0, 0.95, 0.8), 0.35) * halo * (0.55 + 0.45 * uEnergy) * (1.0 - inside);
-  col += uColor * exp(-abs(d - R * 1.17) * 22.0) * 0.22 * (1.0 - inside);
+  // At work, a fainter second ring.
+  col += uColor * ring(uv, R * 1.22, 1.0, 0.0, 0.01) * uRings * 0.3;
 
   float phase = fract(t * 0.6);
-  col += uColor * smoothstep(0.025, 0.0, abs(d - (R + phase * 0.5))) * (1.0 - phase) * uPulse;
+  col += uColor * smoothstep(0.02, 0.0, abs(d - (R + phase * 0.35))) * (1.0 - phase) * uPulse * 0.7;
 
   float grey = dot(col, vec3(0.3, 0.45, 0.25));
   col = mix(col, vec3(grey), uDim * 0.8) * (1.0 - uDim * 0.45);
-  float alpha = clamp(max(max(col.r, col.g), col.b) * 1.15 + inside * 0.92, 0.0, 1.0);
+  float alpha = clamp(max(max(col.r, col.g), col.b) * 1.15, 0.0, 1.0);
   outColor = vec4(min(col, vec3(alpha)), alpha) * uFade;
 }
 ";

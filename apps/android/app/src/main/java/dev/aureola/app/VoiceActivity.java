@@ -281,16 +281,16 @@ public class VoiceActivity extends Activity {
         sheet.setGravity(Gravity.CENTER_HORIZONTAL);
         sheet.setPadding(dp(24), dp(18), dp(24), dp(28));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#050506"));
+        bg.setColor(Color.parseColor("#0E1014"));
         bg.setCornerRadii(new float[] {dp(28), dp(28), dp(28), dp(28), 0, 0, 0, 0});
         sheet.setBackground(bg);
         sheet.setOnClickListener(v -> { if (recognizer == null && player == null) { followUp = false; listen(); } });
 
         ring = new RingView(this);
         sheet.addView(ring, new LinearLayout.LayoutParams(dp(150), dp(150)));
-        status = label(15, Color.parseColor("#B0A48E"), false);
-        heard = label(17, Color.parseColor("#F6EFE1"), false);
-        answer = label(18, Color.parseColor("#F6EFE1"), true);
+        status = label(15, Color.parseColor("#9AA4B2"), false);
+        heard = label(17, Color.parseColor("#EEF2F7"), false);
+        answer = label(18, Color.parseColor("#EEF2F7"), true);
         answer.setMaxLines(9);
         sheet.addView(status);
         sheet.addView(heard);

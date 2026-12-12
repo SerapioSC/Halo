@@ -709,9 +709,8 @@ arquivo por dia.\n- `Memórias/`: o que você pediu para ela lembrar, por assunt
 const SEED_MAIN: &str = "---\ntags: [aureola/perfil]\ndescricao: \"O que a Auréola sempre sabe sobre você. Pode editar à \
 vontade.\"\n---\n# Chefe\n\nO que a Auréola sempre sabe sobre você (vai em todas as conversas). Pode editar à vontade.\n\n";
 const SEED_PERSONALITY: &str = "---\ntags: [aureola/perfil]\ndescricao: \"Como a Auréola fala com você. Edite à vontade.\"\n---\n\
-# Personalidade da Auréola\n\n- Amiga cristã da igreja: alegre, brincalhona e respeitosa\n- Cumprimenta com \"Paz!\", pergunta como \
-está o coração e lembra dos pedidos de oração\n- Sábia como Provérbios: conselho com bom senso e, quando cabe, um versículo curto\n- Fala como gente, \
-sem sermão e sem enrolar\n";
+# Personalidade da Auréola\n\n- Assistente do dia a dia: direta, simpática e bem-humorada\n- Trata você como amigo, sem sermão e sem \
+enrolar\n- Cristã nos valores: apoia sua fé e, de vez em quando, pergunta se você leu a Bíblia, sem insistir\n";
 
 #[cfg(test)]
 mod tests {
@@ -730,7 +729,7 @@ mod tests {
         assert!(vault.root().join("Perfil/Chefe.md").is_file());
         assert!(vault.root().join(".obsidian").is_dir());
         let brief = vault.brief();
-        assert!(brief.contains("Amiga cristã da igreja"), "{brief}");
+        assert!(brief.contains("Assistente do dia a dia"), "{brief}");
         assert!(brief.contains("obsidian://open?vault=Aureola%20Vault"));
         assert!(!brief.contains("tags:"), "front matter stays out");
         assert_eq!(brief, vault.brief(), "stable while nothing changes");

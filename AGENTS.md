@@ -7,7 +7,7 @@ Read this before changing anything. `README.md` is the user's manual (what Aureo
 ## What Aureola is
 
 Auréola is a Christian personal assistant for Windows 11, in the spirit of Jarvis, written in Rust. It began as a
-copy of Halo (github.com/SerapioSC/Halo) with a new name, personality (`prompt.rs`), look (black and gold, the
+copy of Halo (github.com/SerapioSC/Halo) with a new name, personality (`prompt.rs`), look (graphite with a soft gold accent, the
 golden border in `border.rs`, the opening in `intro.rs`), the devotional (`devotional.rs`) and the volume by time of
 day (`habits.rs`). Code and docs say "Aureola" (no accent: paths, exe, crates); what the user sees says "Auréola",
 and she is feminine in Portuguese ("a Auréola"). It is one ordinary
@@ -158,7 +158,7 @@ Auréola was made from Halo's `main` of 2026-12-11 (everything listed in Halo's 
 - the devotional (`devotional.rs`): reading plans, today's chapter from bible-api.com (Almeida), "já li", the
   streak, the evening nudge (`Devocional` is a notice), the verse of the day (also in the "Bom dia");
 - the volume by time of day (`habits.rs`, wired in `Agent::instant`);
-- black and gold: `theme.rs`, the orb shader's colors and its halo ring (`orb.rs`), `backdrop.rs`, the golden
+- minimal graphite and gold: `theme.rs`, the orb drawn as a halo ring only (`orb.rs`), `backdrop.rs`, the golden
   border (`border.rs`), the opening (`intro.rs`), new icons;
 - hotkey Alt+Shift+Space, so it can run beside Halo.
 

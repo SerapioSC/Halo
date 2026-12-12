@@ -1127,7 +1127,10 @@ impl Agent {
         let today: Vec<(u8, u8, String)> = today.into_iter().map(|r| (r.hour as u8, r.minute as u8, r.text)).collect();
         let watching: Vec<String> = self.watches.list().iter().map(watch::describe).collect();
         let mut text = morning::brief(now, offset, weather.as_ref(), self.morning.city().as_deref(), &today, &watching);
-        text.push_str(&format!("\n\n{}", self.devotional.verse(today_day).await));
+        // On Sundays, a verse to start the week.
+        if (today_day + 4).rem_euclid(7) == 0 {
+            text.push_str(&format!("\n\n{}", self.devotional.verse(today_day).await));
+        }
         tracing::info!("good morning said");
         self.announce(morning::CLIENT, morning::greeting(now, offset), text);
         true
@@ -1140,9 +1143,9 @@ impl Agent {
             return false;
         }
         self.devotional.mark_shown(now, offset);
-        let text = self.devotional.nudge(now, offset).await;
+        let text = self.devotional.nudge();
         tracing::info!("devotional nudge said");
-        self.announce(devotional::CLIENT, "Hora do devocional", text);
+        self.announce(devotional::CLIENT, "Leitura da Bíblia", text);
         true
     }
 

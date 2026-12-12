@@ -42,11 +42,11 @@ import okhttp3.Response;
 
 /** "Controle do celular": connect to the PC once, and allow what Aureola may do on this phone. */
 public class SetupActivity extends Activity {
-    private static final int NIGHT = Color.parseColor("#050506");
-    private static final int SURFACE = Color.parseColor("#13110E");
-    private static final int PAPER = Color.parseColor("#F6EFE1");
-    private static final int MIST = Color.parseColor("#B0A48E");
-    private static final int CYAN = Color.parseColor("#F0C257");
+    private static final int NIGHT = Color.parseColor("#0E1014");
+    private static final int SURFACE = Color.parseColor("#171B22");
+    private static final int PAPER = Color.parseColor("#EEF2F7");
+    private static final int MIST = Color.parseColor("#9AA4B2");
+    private static final int CYAN = Color.parseColor("#E2BC70");
     private static final int GOOD = Color.parseColor("#4ADE80");
 
     private final Handler main = new Handler(Looper.getMainLooper());

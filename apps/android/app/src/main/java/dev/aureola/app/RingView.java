@@ -24,7 +24,7 @@ public class RingView extends View {
         super(context);
         setLayerType(LAYER_TYPE_SOFTWARE, null); // the blur needs it
         glow.setStyle(Paint.Style.STROKE);
-        glow.setColor(Color.parseColor("#F0C257"));
+        glow.setColor(Color.parseColor("#E2BC70"));
         line.setStyle(Paint.Style.STROKE);
         line.setColor(Color.parseColor("#BFF1FF"));
         arc.setStyle(Paint.Style.STROKE);

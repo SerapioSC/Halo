@@ -25,6 +25,8 @@ pub const TRANSLATION: &str = "almeida";
 /// The nudge, when the user has not read by then (local hour; the user can change it).
 pub const DEFAULT_HOUR: u32 = 20;
 /// The user is at the PC: input this recently (seconds).
+/// Without a daily reminder, the nudge comes at most once in this many days.
+const NUDGE_EVERY_DAYS: i64 = 3;
 pub const PRESENT_SECS: u64 = 120;
 /// The longest daily portion the user can ask for.
 pub const MAX_PER_DAY: u32 = 10;
@@ -158,6 +160,9 @@ struct State {
     /// The local day number the nudge (or the chapter) was last shown.
     #[serde(default)]
     last_shown_day: Option<i64>,
+    /// Asked for a reminder every day (\"devocional às 21h\"); otherwise it asks now and then.
+    #[serde(default)]
+    daily: bool,
 }
 
 fn yes() -> bool {
@@ -181,6 +186,7 @@ impl Default for State {
             last_read_day: None,
             streak: 0,
             last_shown_day: None,
+            daily: false,
         }
     }
 }
@@ -432,7 +438,8 @@ impl Devotional {
         self.lock().last_read_day == Some(day)
     }
 
-    /// Whether to nudge: on, from the chosen hour, not read nor shown today, the user at the PC.
+    /// Whether to nudge: on, from the chosen hour, not read today, the user at the PC; every day if they
+    /// asked for it, otherwise only every few days, so it asks now and then and never insists.
     pub fn due(&self, now: i64, offset: i64, idle: Option<u64>) -> bool {
         let state = self.lock();
         let local = now + offset;
@@ -440,7 +447,7 @@ impl Devotional {
         state.enabled
             && local.rem_euclid(86_400) / 3600 >= i64::from(state.hour)
             && state.last_read_day != Some(day)
-            && state.last_shown_day != Some(day)
+            && state.last_shown_day.is_none_or(|shown| day - shown >= if state.daily { 1 } else { NUDGE_EVERY_DAYS })
             && idle.is_some_and(|secs| secs <= PRESENT_SECS)
     }
 
@@ -457,7 +464,7 @@ impl Devotional {
         let mut state = self.lock();
         if state.last_read_day == Some(day) {
             let next = state.plan.chapter(state.position).reference();
-            return format!("Já marquei a leitura de hoje, irmão. Amanhã seguimos em {next}. Que Deus abençoe!");
+            return format!("Já marquei a leitura de hoje. Amanhã seguimos em {next}.");
         }
         let read: Vec<String> =
             (0..state.per_day).map(|i| state.plan.chapter(state.position + i).reference()).collect();
@@ -471,17 +478,17 @@ impl Devotional {
         let next = state.plan.chapter(state.position).reference();
         let streak = match state.streak {
             1 => String::new(),
-            n => format!(" São {n} dias seguidos na Palavra!"),
+            n => format!(" São {n} dias seguidos lendo a Bíblia."),
         };
         let plan = state.plan.name();
         self.save(&state);
         if finished {
             return format!(
-                "Glória a Deus! Você terminou {plan} inteiro!{streak} Que alegria. Amanhã recomeçamos em {next}, ou \
+                "Boa! Você terminou {plan} inteiro!{streak} Amanhã recomeçamos em {next}, ou \
                  escolha outro plano (\"plano salmos\", \"plano provérbios\", \"plano novo testamento\")."
             );
         }
-        format!("Glória a Deus! Marquei {} como lido.{streak} Amanhã: {next}.", read.join(", "))
+        format!("Boa! Marquei {} como lido.{streak} Amanhã: {next}.", read.join(", "))
     }
 
     /// Where the user is in the plan.
@@ -511,16 +518,19 @@ impl Devotional {
         let answer = match order {
             Order::On => {
                 state.enabled = true;
-                format!("Combinado: se até as {}h você não tiver lido, eu abro o capítulo pra gente.", state.hour)
+                state.daily = true;
+                format!("Combinado: todo dia às {}h, se você ainda não tiver lido, eu te lembro.", state.hour)
             }
             Order::Off => {
                 state.enabled = false;
+                state.daily = false;
                 "Tudo bem, desliguei o lembrete do devocional. Quando quiser, é só dizer \"devocional\".".to_string()
             }
             Order::Hour(hour) => {
                 state.enabled = true;
                 state.hour = *hour;
-                format!("Fechado: às {hour}h, se você ainda não tiver lido, eu abro o capítulo do dia.")
+                state.daily = true;
+                format!("Fechado: todo dia às {hour}h, se você ainda não tiver lido, eu te lembro.")
             }
             Order::Plan(plan) => {
                 if state.plan != *plan {
@@ -572,9 +582,9 @@ impl Devotional {
         let portion = self.portion();
         let names: Vec<String> = portion.iter().map(Chapter::reference).collect();
         let mut out = if already {
-            format!("Você já leu hoje, glória a Deus! Se quiser adiantar, aqui vai {}:\n\n", names.join(", "))
+            format!("Você já leu hoje. Se quiser adiantar, aqui vai {}:\n\n", names.join(", "))
         } else {
-            format!("Paz! Bora pra Palavra. Hoje é {}:\n\n", names.join(", "))
+            format!("Bora lá. Hoje é {}:\n\n", names.join(", "))
         };
         let mut missing = Vec::new();
         for chapter in &portion {
@@ -608,16 +618,15 @@ impl Devotional {
         format!("“{text}” ({reference})")
     }
 
-    /// The evening nudge, with the chapter already open below it.
-    pub async fn nudge(&self, now: i64, offset: i64) -> String {
-        let streak = self.lock().streak;
-        let mut out =
-            String::from("Paz, irmão! Ainda não te vi na Palavra hoje. Separei a leitura pra gente fazer junto.");
-        if streak > 1 {
-            out.push_str(&format!(" Não deixa a sequência de {streak} dias cair!"));
+    /// The nudge: a light question, with the chapter only a word away.
+    pub fn nudge(&self) -> String {
+        let state = self.lock();
+        let next = state.plan.chapter(state.position).reference();
+        let mut out = String::from("E aí, conseguiu ler a Bíblia hoje?");
+        if state.streak > 1 && state.last_read_day.is_some() {
+            out.push_str(&format!(" Você vinha de {} dias seguidos.", state.streak));
         }
-        out.push_str("\n\n");
-        out.push_str(&self.today(now, offset).await);
+        out.push_str(&format!(" Se quiser, diga \"devocional\" que eu abro {next} aqui."));
         out
     }
 }
@@ -709,6 +718,11 @@ mod tests {
         assert!(d.due(midnight + 20 * 3600, 0, Some(5)));
         d.mark_shown(midnight + 20 * 3600, 0);
         assert!(!d.due(midnight + 21 * 3600, 0, Some(5)), "once a day");
+        assert!(!d.due(midnight + 86_400 + 21 * 3600, 0, Some(5)), "now and then, not every day");
+        assert!(d.due(midnight + 3 * 86_400 + 21 * 3600, 0, Some(5)));
+        d.apply(&Order::Hour(20));
+        d.mark_shown(midnight + 3 * 86_400 + 21 * 3600, 0);
+        assert!(d.due(midnight + 4 * 86_400 + 21 * 3600, 0, Some(5)), "every day when asked");
         d.apply(&Order::Off);
         assert!(!d.due(midnight + 86_400 + 21 * 3600, 0, Some(5)), "off");
     }

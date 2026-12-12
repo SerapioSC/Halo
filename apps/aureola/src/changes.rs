@@ -177,7 +177,7 @@ pub fn paint_counts(painter: &egui::Painter, right: f32, y: f32, added: usize, r
 /// One file's lines, in green and red, in a dark box (it scrolls when long).
 pub fn diff_view(ui: &mut egui::Ui, id: Id, change: &FileChange) {
     egui::Frame::new()
-        .fill(Color32::from_rgb(8, 7, 6))
+        .fill(Color32::from_rgb(11, 13, 17))
         .stroke(Stroke::new(1.0, LINE))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(0, 6))

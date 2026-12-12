@@ -1,6 +1,6 @@
-//! The window's golden border: a thin line of gold around the black page that brightens and flickers
-//! with the voice (yours while Auréola listens, hers while she speaks) and glows a little while she
-//! works. Painted over everything, inside the window's edge.
+//! The window's edge while there is a voice: a hairline of soft gold that appears and brightens with
+//! the voice (yours while Auréola listens, hers while she speaks), then fades away. At rest there is
+//! no border at all, and at work only a faint one. Painted over everything, inside the window's edge.
 
 use eframe::egui::{self, CornerRadius, Id, LayerId, Order, Rect, Stroke, StrokeKind};
 
@@ -27,31 +27,29 @@ impl Border {
         dt: f32,
         maximized: bool,
     ) -> bool {
-        let rest = if busy { 0.42 } else { 0.28 };
+        let rest = if busy { 0.12 } else { 0.0 };
         let target = (rest + voice.clamp(0.0, 1.0) * 1.1).min(1.0);
         // Up fast (a flash on each syllable), down slower (a glow that lingers).
         let speed = if target > self.light { 18.0 } else { 4.0 };
         self.light += (target - self.light) * (1.0 - (-dt * speed).exp());
+        if self.light < 0.004 {
+            return target > 0.0;
+        }
         let painter = ctx.layer_painter(LayerId::new(Order::Foreground, Id::unique("aureola-border")));
         let corner = if maximized { CornerRadius::ZERO } else { CornerRadius::same(CORNER) };
         let light = self.light;
         // The glow inside the edge: a few wider, fainter lines.
-        for (inset, strength) in [(1.0, 0.55), (3.0, 0.22), (6.0, 0.1), (10.0, 0.045)] {
+        for (inset, strength) in [(1.0, 0.3), (4.0, 0.1), (9.0, 0.035)] {
             painter.rect_stroke(
                 window.shrink(inset),
                 corner,
-                Stroke::new(2.0 + inset * 0.6, GOLD.gamma_multiply(strength * light)),
+                Stroke::new(1.5 + inset * 0.5, GOLD.gamma_multiply(strength * light)),
                 StrokeKind::Inside,
             );
         }
         // The line itself, from gold to pale gold at its brightest.
         let line = lerp_color(GOLD, GOLD_HI, ((light - 0.5) * 2.0).clamp(0.0, 1.0));
-        painter.rect_stroke(
-            window,
-            corner,
-            Stroke::new(1.5, line.gamma_multiply(0.45 + 0.55 * light)),
-            StrokeKind::Inside,
-        );
+        painter.rect_stroke(window, corner, Stroke::new(1.0, line.gamma_multiply(light)), StrokeKind::Inside);
         (target - self.light).abs() > 0.01
     }
 }

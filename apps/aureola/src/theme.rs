@@ -10,21 +10,21 @@ use eframe::egui::{
 };
 use egui::text::{LayoutJob, TextFormat};
 
-// Black and gold: a deep black page, warm white text; gold only where Auréola is alive (the halo,
-// listening, at work, the window's border), orange for permission, coral for faults.
-pub const BG: Color32 = Color32::from_rgb(5, 5, 6);
+// Graphite, paper-white text; a soft gold only where Auréola is alive (the halo, listening, at work),
+// amber for permission, coral for faults. Gold is the accent, never the page.
+pub const BG: Color32 = Color32::from_rgb(14, 16, 20);
 /// The conversations' side, a shade off the page.
-pub const SIDE_BG: Color32 = Color32::from_rgb(10, 9, 9);
-pub const SURFACE: Color32 = Color32::from_rgb(19, 17, 14);
-pub const SURFACE_HI: Color32 = Color32::from_rgb(32, 28, 21);
-pub const LINE: Color32 = Color32::from_rgb(56, 46, 28);
-pub const PAPER: Color32 = Color32::from_rgb(246, 239, 225);
-pub const MIST: Color32 = Color32::from_rgb(176, 164, 142);
-pub const FAINT: Color32 = Color32::from_rgb(118, 108, 90);
-pub const GOLD: Color32 = Color32::from_rgb(240, 194, 87);
-/// The brightest gold, for the border's peak while the user speaks.
-pub const GOLD_HI: Color32 = Color32::from_rgb(255, 228, 150);
-pub const AMBER: Color32 = Color32::from_rgb(255, 133, 64);
+pub const SIDE_BG: Color32 = Color32::from_rgb(18, 20, 25);
+pub const SURFACE: Color32 = Color32::from_rgb(24, 27, 33);
+pub const SURFACE_HI: Color32 = Color32::from_rgb(33, 37, 45);
+pub const LINE: Color32 = Color32::from_rgb(42, 47, 57);
+pub const PAPER: Color32 = Color32::from_rgb(236, 239, 243);
+pub const MIST: Color32 = Color32::from_rgb(152, 160, 174);
+pub const FAINT: Color32 = Color32::from_rgb(100, 108, 122);
+pub const GOLD: Color32 = Color32::from_rgb(226, 188, 112);
+/// A lighter gold, for the border's peak while the user speaks.
+pub const GOLD_HI: Color32 = Color32::from_rgb(246, 222, 166);
+pub const AMBER: Color32 = Color32::from_rgb(255, 150, 82);
 pub const FAULT: Color32 = Color32::from_rgb(255, 107, 120);
 /// Lines added to a file.
 pub const GROW: Color32 = Color32::from_rgb(87, 227, 137);

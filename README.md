@@ -2,10 +2,10 @@
 
 <p align="center"><img src="apps/aureola/icons/icon.png" width="128" alt="Auréola"></p>
 
-**Auréola** ("halo": the ring of light around the saints) is a Christian personal assistant for Windows 11, written in
+**Auréola** ("halo" in Portuguese) is a personal assistant for Windows 11, written in
 Rust and powered by Google Gemini (Flash-Lite first, the free tier with the most requests a day). She works your PC
 like a person would, edits code (her own too, showing every change and asking first), has her own browser
-(WebView2), and walks with you in the faith: a friend from church, joyful, wise and respectful.
+(WebView2), and handles your day. She shares your Christian faith and supports it, now and then, without pushing.
 
 Auréola started as a copy of [Halo](https://github.com/SerapioSC/Halo) (same brain, tools, voice, browser and phone
 app) with a new name, a new face and a new heart. Halo and Auréola can live side by side: separate data folders,
@@ -13,19 +13,20 @@ separate hotkeys, separate exes.
 
 ## What is new in Auréola
 
-- **Personality.** Greets with "Paz!", asks how your heart is, remembers your prayer requests, answers with good
-  sense and, when it fits, one short Bible verse. Clean humor, no preaching. Plain tasks get plain answers.
+- **Personality.** An everyday assistant who treats you like a friend: direct, friendly, good humor. Christian in
+  her values; faith comes up when you bring it up, in hard moments, or in a light question now and then ("E aí,
+  conseguiu ler a Bíblia hoje?"), never insisting. Plain tasks get plain answers.
 - **Devotional, without spending quota.** Say **"devocional"** and today's chapter opens in the window, in João
   Ferreira de Almeida's translation (public domain, from bible-api.com), with a question to meditate on. Say **"já
-  li"** and the plan moves on, counting your streak. If you have not read by 20:00 and you are at the PC, Auréola
-  opens the chapter by herself ("Hora do devocional").
+  li"** and the plan moves on, counting your streak. Every few days, if you have not read by 20:00 and you are at the
+  PC, Auréola asks about it in one line; say "devocional às 21h" to be reminded every day instead.
 
   | Say | Auréola |
   |---|---|
   | "devocional", "abre a Bíblia", "ainda não li a Bíblia hoje" | shows today's chapter(s) |
   | "já li", "já li a Bíblia hoje", "terminei o capítulo" | marks them read, moves the plan, counts the streak |
-  | "versículo do dia" | the verse of the day (also in the "Bom dia") |
-  | "devocional às 21h", "desliga o devocional", "liga o devocional" | the evening nudge |
+  | "versículo do dia" | the verse of the day (also in Sunday's "Bom dia") |
+  | "devocional às 21h", "desliga o devocional", "liga o devocional" | a daily reminder, or none |
   | "plano salmos", "plano provérbios", "plano novo testamento" | the reading plan (New Testament by default) |
   | "plano de 90 dias", "2 capítulos por dia" | chapters a day |
   | "onde eu parei na Bíblia?", "meu plano de leitura" | where you are |
@@ -34,9 +35,10 @@ separate hotkeys, separate exes.
 - **Volume by time of day.** "Põe o volume no máximo aí" means 100% by day, but at night Auréola picks a quieter
   level (85 at 19h, 75 at 20h, 65 at 21h, 50 at 22h, 35 late at night). Every "volume 30" you say is learned for that
   hour: after twice, "no máximo" at that hour gives your level. Kept in `habits.json`.
-- **A new face.** Black and gold. The window has a thin golden border that flickers brighter as you speak (and as
-  she speaks), the orb is a golden sphere with its halo around it, and opening the app plays a short animation: a
-  golden halo lights up in the middle with her name, then rushes toward you, swallows the screen and reveals the app.
+- **A new face, kept minimal.** Halo's graphite with a soft gold accent used sparingly. The orb and the icon are
+  just a golden halo, a ring with nothing inside. While a voice is heard, a hairline of gold lights the window's
+  edge and fades away after. Opening the app, a thin halo lights up in the middle, comes toward you past the edges,
+  and the app shows through it (about 1.7 s).
   A click skips it; with Windows' animation effects off it is a short fade.
 - **Hotkey:** Alt+Shift+Space (Halo keeps Alt+Space). Wake word: "Auréola".
 

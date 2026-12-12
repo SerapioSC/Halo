@@ -40,20 +40,20 @@ public class UpdateActivity extends Activity {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setGravity(Gravity.CENTER);
-        page.setBackgroundColor(Color.parseColor("#050506"));
+        page.setBackgroundColor(Color.parseColor("#0E1014"));
         RingView ring = new RingView(this);
         ring.setMood(RingView.Mood.THINKING);
         int size = Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 160, getResources().getDisplayMetrics()));
         page.addView(ring, new LinearLayout.LayoutParams(size, size));
         status = new TextView(this);
-        status.setTextColor(Color.parseColor("#F6EFE1"));
+        status.setTextColor(Color.parseColor("#EEF2F7"));
         status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         status.setGravity(Gravity.CENTER);
         status.setPadding(48, 24, 48, 0);
         page.addView(status);
         setContentView(page);
-        getWindow().setStatusBarColor(Color.parseColor("#050506"));
-        getWindow().setNavigationBarColor(Color.parseColor("#050506"));
+        getWindow().setStatusBarColor(Color.parseColor("#0E1014"));
+        getWindow().setNavigationBarColor(Color.parseColor("#0E1014"));
     }
 
     @Override
