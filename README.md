@@ -526,7 +526,7 @@ Aureola can also think with Claude (Anthropic), OpenAI or DeepSeek. Open **Chave
 of the side and paste an API key; Aureola works out whose key it is:
 
 - `sk-ant-…` is Anthropic's (checked against its API); admin keys are refused;
-- `AIza…` is Gemini's;
+- anything not starting with `sk-` is Gemini's (`AIza…`, or the newer `AQ.…`);
 - other `sk-…` keys: DeepSeek if its balance API accepts the key, OpenAI otherwise.
 
 Each key starts with a model, which you can change: Claude starts on `claude-opus-5-5`, DeepSeek on

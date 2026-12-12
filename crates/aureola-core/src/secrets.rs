@@ -47,10 +47,17 @@ pub fn delete_gemini_key() -> io::Result<bool> {
     imp::delete(GEMINI_KEY_TARGET)
 }
 
-/// Whether pasted text could be a Gemini API key: one long word (they look like `AIza…`).
+/// Whether pasted text could be a Gemini API key: one long word. Older keys start with `AIza`,
+/// newer ones with other prefixes (such as `AQ.`), so the prefix is not checked.
 pub fn plausible_gemini_key(key: &str) -> bool {
     let key = key.trim();
     key.len() >= 20 && !key.chars().any(char::is_whitespace)
+}
+
+/// Whether a pasted key belongs to Gemini rather than Claude, OpenAI or DeepSeek, whose keys all
+/// start with `sk-`. Anything else is taken as a Gemini key, whatever its prefix.
+pub fn is_gemini_key(key: &str) -> bool {
+    !key.trim().starts_with("sk-")
 }
 
 /// A key shortened for display: `AIza…9xQk`.
@@ -159,6 +166,15 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn any_key_but_sk_is_gemini() {
+        assert!(is_gemini_key("AIzaSyD-1234567890abcd9xQk"));
+        assert!(is_gemini_key("AQ.Ab8RN6Lz0123456789abcdefgh"));
+        assert!(plausible_gemini_key("AQ.Ab8RN6Lz0123456789abcdefgh"));
+        assert!(!is_gemini_key("sk-ant-api03-abc"));
+        assert!(!is_gemini_key("sk-proj-abc"));
+    }
 
     #[test]
     fn masks_keys() {

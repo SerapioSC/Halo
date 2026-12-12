@@ -299,7 +299,7 @@ async fn execute(client: &Client, command: Command) -> Option<Update> {
 /// Stores a pasted Gemini key in Windows Credential Manager (the brain reads it from there).
 fn save_key(key: &str) -> Result<(), String> {
     if !secrets::plausible_gemini_key(key) {
-        return Err("Isso não parece uma chave do Gemini (é uma palavra longa que começa com AIza).".into());
+        return Err("Isso não parece uma chave do Gemini (é uma palavra longa, sem espaços).".into());
     }
     secrets::set_gemini_key(key.trim()).map_err(|e| format!("Não consegui salvar a chave: {e}"))
 }

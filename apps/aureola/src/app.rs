@@ -797,7 +797,7 @@ impl App {
             Action::Reply(answer) => self.reply(answer),
             Action::SaveKey => {
                 let key = self.key_draft.trim().to_string();
-                if key.starts_with("AIza") {
+                if aureola_core::secrets::is_gemini_key(&key) {
                     self.link.send(Command::SaveKey(key));
                 } else if !key.is_empty() {
                     // Claude, OpenAI or DeepSeek: the keys panel finds out which, and shows it.

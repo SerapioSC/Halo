@@ -237,7 +237,7 @@ impl KeysPanel {
         let data_dir = self.data_dir.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let result = if key.starts_with("AIza") {
+            let result = if secrets::is_gemini_key(&key) {
                 secrets::set_gemini_key(&key).map(|()| "Chave do Gemini salva.".to_string()).map_err(|e| e.to_string())
             } else {
                 match tokio::runtime::Builder::new_current_thread().enable_all().build() {

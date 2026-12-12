@@ -214,7 +214,7 @@ fn key(action: KeyAction) -> anyhow::Result<()> {
 fn save_key(key: &str) -> anyhow::Result<()> {
     let key = key.trim();
     if !secrets::plausible_gemini_key(key) {
-        bail!("that does not look like a Gemini API key (they are one long word, e.g. AIza…)");
+        bail!("that does not look like a Gemini API key (they are one long word, e.g. AIza… or AQ.…)");
     }
     secrets::set_gemini_key(key).context("could not save the key in Windows Credential Manager")?;
     println!("Saved in Windows Credential Manager ({}). Aureola uses it from the next message on.", secrets::mask(key));
